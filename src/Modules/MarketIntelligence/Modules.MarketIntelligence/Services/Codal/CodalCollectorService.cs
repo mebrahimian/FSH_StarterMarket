@@ -265,6 +265,7 @@ public sealed class CodalCollectorService : ICodalCollectorService
             await _insightPipeline.ProcessAsync(disclosure, cancellationToken);
             
         }
+      //  await RetryMissingPortfoliosAsync(cancellationToken);
         _logger.LogInformation("Disclosure Reading is completed.");
     }
     public async Task CollectDisclosuresOnlyAsync(string fromDate, string toDate, CancellationToken cancellationToken = default)
@@ -659,16 +660,34 @@ public sealed class CodalCollectorService : ICodalCollectorService
                 "Historical rebuild holding periods cleared. Deleted={DeletedCount}",
                 deletedHoldingPeriods);
         }
+
         var monthlyPortfolios = monthlyPositions
-             .Where(position => string.CompareOrdinal(position.PeriodEndDate, "1399/01/31") >= 0)
-             .GroupBy(position => new
-                  {
+            .Where(position =>
+                position.PeriodEndDate.Length >= 7 &&
+                string.CompareOrdinal(
+                    position.PeriodEndDate,
+                    "1399/01/31") >= 0)
+            .GroupBy(position => new
+            {
+                position.ParentCompanyId,
+                PersianMonth = position.PeriodEndDate[..7]
+            })
+            .Select(month => month
+                .GroupBy(position => new
+                {
                     position.ParentCompanyId,
                     position.PeriodEndDate,
-                  })
-             .OrderBy(group => group.Key.ParentCompanyId)
-             .ThenBy(group => group.Key.PeriodEndDate)
-             .ToList();
+                    position.TracingNo
+                })
+                .OrderByDescending(report =>
+                    report.Max(position => position.PublishDateTime))
+                .ThenByDescending(report => report.Key.PeriodEndDate)
+                .ThenByDescending(report => report.Key.TracingNo)
+                .First())
+            .OrderBy(group => group.Key.ParentCompanyId)
+            .ThenBy(group => group.Key.PeriodEndDate)
+            .ToList();
+
 
         if (_logger.IsEnabled(LogLevel.Information))
         {
@@ -1439,31 +1458,9 @@ public sealed class CodalCollectorService : ICodalCollectorService
                 break;
             }
 
-            //  IQueryable<Disclosure> query = _dbContext.Disclosures
-            //       .Where(x => x.SalesParseStatus == DisclosureParseStatus.Pending &&
-            //                   x.Let == 58);
-            
-
             IQueryable<Disclosure> query = _dbContext.Disclosures
-    .FromSqlRaw(
-        """
-        SELECT d.*
-        FROM marketintelligence.Disclosures d
-        INNER JOIN dbo.ErrHealthCenter e
-            ON e.Value = d.TracingNo
-        WHERE e.status = 0
-          AND d.Rt = 2
-          AND d.Let IN (58, 6)
-          
-        """
-    )
-    .Where(x =>
-        (x.PublishDateTime ?? DateTime.MinValue) > lastPublishDate ||
-        (
-            (x.PublishDateTime ?? DateTime.MinValue) == lastPublishDate &&
-            x.TracingNo > lastTracingNo
-        )
-    );
+                 .Where(x => x.SalesParseStatus == DisclosureParseStatus.Pending &&
+                             x.Let == 58);
             List<Disclosure> disclosures =
                 await query.OrderBy(x =>
                           x.PublishDateTime ?? DateTime.MinValue)
@@ -1482,37 +1479,21 @@ public sealed class CodalCollectorService : ICodalCollectorService
             foreach (Disclosure disclosure in disclosures)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-
                 List<ICodalDisclosureProcessor> processors =
-    _processors
-        .Where(x =>
-            x is InvestmentPortfolioProcessor &&
-            x.CanProcess(disclosure))
-        .ToList();
+                    _processors
+                    .Where(x =>
+                           x is InvestmentPortfolioProcessor &&
+                           x.CanProcess(disclosure))
+                    .ToList();
 
                 bool processorFailed = false;
-
-
                 if (processors.Count == 0)
                 {
                     _logger.LogWarning(
                         "No portfolio processor found for Disclosure {TracingNo}.",
                         disclosure.TracingNo);
-
-                    await _dbContext.Database.ExecuteSqlInterpolatedAsync(
-                        $"""
-        UPDATE dbo.ErrHealthCenter
-        SET status = 3
-        WHERE Value = {disclosure.TracingNo}
-          AND status = 0
-        """,
-                        cancellationToken);
-
                     continue;
                 }
-
-
-
                 foreach (ICodalDisclosureProcessor processor in processors)
                 {
                     try
@@ -1529,7 +1510,6 @@ public sealed class CodalCollectorService : ICodalCollectorService
                                 disclosure,
                                 cancellationToken);
                         }
-
                         await Task.Delay(
                             delayBetweenRequests,
                             cancellationToken);
@@ -1581,47 +1561,22 @@ public sealed class CodalCollectorService : ICodalCollectorService
                             disclosure.TracingNo);
                     }
                 }
-
                 if (processorFailed)
-                {
-                    await _dbContext.Database.ExecuteSqlInterpolatedAsync(
-                        $"""
-        UPDATE dbo.ErrHealthCenter
-        SET status = 3
-        WHERE Value = {disclosure.TracingNo}
-          AND status = 0
-        """,
-                        cancellationToken);
-
+                {                    
                     _logger.LogWarning(
                         "Portfolio processing failed. TracingNo={TracingNo}",
                         disclosure.TracingNo);
-
                     continue;
                 }
-
-
                 if (!processorFailed)
-                {
-                    // await _insightPipeline.ProcessAsync(disclosure, cancellationToken);
-
+                {                    
                     bool hasPositions = await _dbContext.InvestmentPortfolioPositions
                         .AsNoTracking()
                         .AnyAsync(
                             p => p.DisclosureId == disclosure.Id,
                             cancellationToken);
 
-                    byte resultStatus = hasPositions ? (byte)1 : (byte)2;
-
-                    await _dbContext.Database.ExecuteSqlInterpolatedAsync(
-                        $"""
-        UPDATE dbo.ErrHealthCenter
-        SET status = {resultStatus}
-        WHERE Value = {disclosure.TracingNo}
-          AND status = 0
-        """,
-                        cancellationToken);
-
+                    byte resultStatus = hasPositions ? (byte)1 : (byte)2;                    
                     if (!hasPositions)
                     {
                         _logger.LogWarning(

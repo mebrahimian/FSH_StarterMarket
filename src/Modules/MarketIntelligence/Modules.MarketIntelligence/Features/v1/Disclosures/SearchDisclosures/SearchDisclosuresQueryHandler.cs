@@ -52,17 +52,40 @@ public sealed class SearchDisclosuresQueryHandler(MarketIntelligenceDbContext db
             bool isTracingNo =
                 long.TryParse(englishTerm, out long tracingNo);
 
-            q = q.Where(disclosure =>
-                disclosure.Symbol.Contains(term) ||
-                disclosure.CompanyName.Contains(term) ||
-                disclosure.LetterCode.Contains(term) ||
-                disclosure.Title.Contains(term) ||
-                disclosure.Title.Contains(englishTerm) ||
-                disclosure.Title.Contains(persianTerm) ||
-                disclosure.Title.Contains(arabicTerm) ||
-                (disclosure.PublishDateTimeRaw != null &&
-                 disclosure.PublishDateTimeRaw.Contains(persianTerm)) ||
-                (isTracingNo && disclosure.TracingNo == tracingNo));
+
+            bool exactSymbolExists =
+                !isTracingNo &&
+                await dbContext.Disclosures
+                    .AsNoTracking()
+                    .AnyAsync(
+                        d => d.Symbol == term,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            if (exactSymbolExists)
+            {
+                // Exact symbol search: fast path.
+                q = q.Where(d => d.Symbol == term);
+
+                // No need for expensive relevance sorting.
+                relevanceTerm = null;
+            }
+            else
+            {
+                // Preserve existing free-text search.
+                q = q.Where(disclosure =>
+                    disclosure.Symbol.Contains(term) ||
+                    disclosure.CompanyName.Contains(term) ||
+                    disclosure.LetterCode.Contains(term) ||
+                    disclosure.Title.Contains(term) ||
+                    disclosure.Title.Contains(englishTerm) ||
+                    disclosure.Title.Contains(persianTerm) ||
+                    disclosure.Title.Contains(arabicTerm) ||
+                    (disclosure.PublishDateTimeRaw != null &&
+                     disclosure.PublishDateTimeRaw.Contains(persianTerm)) ||
+                    (isTracingNo &&
+                     disclosure.TracingNo == tracingNo));
+            }
+
         }
 
 

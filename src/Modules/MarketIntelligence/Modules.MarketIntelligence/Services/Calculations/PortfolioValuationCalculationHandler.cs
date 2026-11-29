@@ -7,7 +7,8 @@ namespace FSH.Modules.MarketIntelligence.Services.Calculations;
 public sealed class PortfolioValuationCalculationHandler(
     MarketIntelligenceDbContext dbContext,
     PortfolioValuationIncrementalService incrementalService,
-    PortfolioValuationBackfillService backfillService)
+    PortfolioValuationBackfillService backfillService,
+    PortfolioValuationEligibilityService eligibilityService)
     : ICalculationTaskHandler
 {
     public string TaskType => "PortfolioValuation";
@@ -26,12 +27,24 @@ public sealed class PortfolioValuationCalculationHandler(
         DateOnly evaluationDate =
             DateOnly.FromDateTime(iranNow.DateTime);
 
+        // Skip companies that are not eligible for valuation.
+        HashSet<int> eligibleCompanyIds =
+            await eligibilityService.GetEligibleCompanyIdsAsync(
+                evaluationDate,
+                cancellationToken);
+
+        if (!eligibleCompanyIds.Contains(companyId))
+        {
+            return;
+        }
+
         bool hasSnapshot =
             await dbContext.PortfolioValuationSnapshots
                 .AsNoTracking()
                 .AnyAsync(
                     x => x.CompanyId == companyId,
                     cancellationToken);
+
         if (!hasSnapshot)
         {
             await backfillService.RunAsync(

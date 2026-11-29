@@ -423,26 +423,7 @@ public sealed class InvestmentPortfolioProcessor(
         await dbContext.InvestmentPortfolioPositions
             .AddRangeAsync(
                 entities,
-                cancellationToken);
-        if (updateHoldingPeriods &&
-            sourceType == PortfolioSourceType.MonthlyActivity &&
-            !disclosure.PreviousVersionTracingNo.HasValue)
-        {
-            IReadOnlyList<InvestmentPortfolioPosition> previousPortfolio =
-                await GetPreviousPortfolioAsync(
-                    parentCompanyId.Value,
-                    periodEndDate,
-                    cancellationToken);
-
-            await ApplyHoldingEntryExitAsync(
-                disclosure.Symbol,
-                previousPortfolio,
-                entities,
-                periodEndDate,
-                cancellationToken);
-        }
-
-
+                cancellationToken);        
         if (disclosure.PreviousVersionTracingNo is long supersededTracingNo)
         {
             // Validate the previous disclosure before modifying data.
@@ -480,6 +461,12 @@ public sealed class InvestmentPortfolioProcessor(
                 await using var transaction =
                     await dbContext.Database.BeginTransactionAsync(
                         cancellationToken);
+
+                await CalculationCompanyLock.AcquireAsync(
+                    dbContext,
+                    parentCompanyId.Value,
+                    "PortfolioHoldingHistory",
+                    cancellationToken);
 
                 // 1. Save the correction first.
                 await dbContext.SaveChangesAsync(cancellationToken);
@@ -595,12 +582,32 @@ public sealed class InvestmentPortfolioProcessor(
 
             await strategy.ExecuteAsync(async () =>
             {
+
                 await using var transaction =
                     await dbContext.Database.BeginTransactionAsync(
                         cancellationToken);
 
-                await dbContext.SaveChangesAsync(cancellationToken);
+                await CalculationCompanyLock.AcquireAsync(
+                    dbContext,
+                    parentCompanyId.Value,
+                    "PortfolioHoldingHistory",
+                    cancellationToken);
 
+                IReadOnlyList<InvestmentPortfolioPosition> previousPortfolio =
+                    await GetPreviousPortfolioAsync(
+                        parentCompanyId.Value,
+                        periodEndDate,
+                        cancellationToken);
+
+                await ApplyHoldingEntryExitAsync(
+                    disclosure.Symbol,
+                    previousPortfolio,
+                    entities,
+                    periodEndDate,
+                    cancellationToken);
+
+                await dbContext.SaveChangesAsync(cancellationToken);
+                
                 await calculationChangeService.MarkChangedAsync(
                     parentCompanyId.Value,
                     "PortfolioValuation",
@@ -937,7 +944,7 @@ public sealed class InvestmentPortfolioProcessor(
         ArgumentException.ThrowIfNullOrWhiteSpace(parentSymbol);
         ArgumentException.ThrowIfNullOrWhiteSpace(currentPeriodEndDate);
 
-        string normalizedParentSymbol = parentSymbol.Trim();
+        string normalizedParentSymbol = NormalizeForMatch(parentSymbol);
 
         int[] childCompanyIds = previousPortfolio
             .Concat(currentPortfolio)
@@ -1009,17 +1016,21 @@ public sealed class InvestmentPortfolioProcessor(
                 $"IsListed={position.IsListed}");
         }
 
+
         Dictionary<int, decimal> BuildBalances(
             IReadOnlyList<InvestmentPortfolioPosition> portfolio)
         {
-            Dictionary<int, decimal> balances = [];
+            List<(int HoldingAssetId, decimal Quantity)> rows = [];
 
             foreach (InvestmentPortfolioPosition position in portfolio)
             {
-                if (!position.ChildCompanyId.HasValue)
+
+                if (PortfolioChildCompanyResolver.IsExcludedPortfolioName(
+                        position.RawCompanyName))
                 {
                     continue;
                 }
+
 
                 if (!position.EndingQuantity.HasValue)
                 {
@@ -1030,31 +1041,31 @@ public sealed class InvestmentPortfolioProcessor(
                         $"PeriodEndDate={position.PeriodEndDate}");
                 }
 
-                decimal quantity = position.EndingQuantity.Value;
-
-                if (quantity < 0)
+                if (position.EndingQuantity.Value == 0m)
                 {
-                    throw new InvalidOperationException(
-                        $"Negative EndingQuantity. " +
-                        $"ChildCompanyId={position.ChildCompanyId}, " +
-                        $"PeriodEndDate={position.PeriodEndDate}");
+                    continue;
                 }
 
-                int holdingAssetId = GetHoldingAssetId(position);
-
-                if (!balances.TryAdd(holdingAssetId, quantity))
+                if (!position.ChildCompanyId.HasValue)
                 {
                     throw new InvalidOperationException(
-                        $"Duplicate HoldingAssetId in portfolio. " +
+                        $"ChildCompanyId is missing. " +
                         $"ParentSymbol={normalizedParentSymbol}, " +
-                        $"HoldingAssetId={holdingAssetId}, " +
+                        $"RawCompanyName={position.RawCompanyName}, " +
                         $"PeriodEndDate={position.PeriodEndDate}");
                 }
+                int holdingAssetId = GetHoldingAssetId(position);
+                rows.Add((
+                    holdingAssetId,
+                    position.EndingQuantity.Value));
             }
 
-            return balances;
+            return rows
+                .GroupBy(x => x.HoldingAssetId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => Math.Max(0m, g.Sum(x => x.Quantity)));
         }
-
         Dictionary<int, decimal> previousBalances =
             BuildBalances(previousPortfolio);
 
@@ -1073,6 +1084,7 @@ public sealed class InvestmentPortfolioProcessor(
 
         int[] holdingAssetIds = previousBalances.Keys
             .Union(currentBalances.Keys)
+            .Union(existingLookup.Keys)
             .OrderBy(x => x)
             .ToArray();
 

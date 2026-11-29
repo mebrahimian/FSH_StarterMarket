@@ -28,7 +28,19 @@ public sealed class CodalCompanyReferenceSyncService(
     public async Task SyncAsync(
         CancellationToken cancellationToken)
     {
-        await RefreshIndustriesAsync(cancellationToken).ConfigureAwait(false); // Update Industrie                                                                   
+
+        try
+        {
+            await RefreshIndustriesAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+            when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                ex,
+                "Codal industries refresh failed. " +
+                "Continuing with TSETMC instruments and MasterInfo sync.");
+        }
         await RefreshInstrumentTypesAsync(cancellationToken).ConfigureAwait(false); // Update YVal
         await EnsureEligibleInstrumentsInMasterInfoAsync(cancellationToken).ConfigureAwait(false);
 

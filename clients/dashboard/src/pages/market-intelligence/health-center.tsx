@@ -430,6 +430,13 @@ export function MarketHealthCenterPage() {
                queryKey: ["market-intelligence", "company-profiles"],
                queryFn: getCompanyProfiles,});
     
+const selectedBackfillCompany = companyProfiles.find(
+    (profile) => profile.instrumentId === backfillInstrumentId
+);
+
+const canRebuildHoldingHistory =
+    selectedBackfillCompany?.monthlyReportingType === 2;
+
 const insightRepairMode = true; // TEMPORARY
 
 const insightDateParts = new Intl.DateTimeFormat(
@@ -1822,7 +1829,8 @@ const rule0Issues: DataQualityIssue[] =
                     </h2>
                 </div>
 
-                <div className="-mt-3 grid gap-4 md:grid-cols-[1fr_1fr_1fr_auto] md:items-end ">
+                <div className="-mt-3 grid gap-4 lg:grid-cols-2 lg:items-center">
+                  <div className="grid min-w-0 gap-2 sm:grid-cols-3 sm:items-center">
                     <label>
                         <div className="relative">
                             <input
@@ -1892,7 +1900,6 @@ const rule0Issues: DataQualityIssue[] =
                             placeholder={tMarket("healthCenter.backfill.fromDate")}
                         />
                     </label>
-
                     <label>
                         <PersianDatePicker
                             value={backfillToDate}
@@ -1911,7 +1918,8 @@ const rule0Issues: DataQualityIssue[] =
                             placeholder={tMarket("healthCenter.backfill.toDate")}
                         />
                     </label>
-                    <div className="flex items-center gap-2 whitespace-nowrap">
+                  </div>
+                  <div className="grid min-w-0 gap-2 sm:grid-cols-3 sm:items-center">
                         <Button
                             type="button"
                             onClick={handleRunBackfill}
@@ -1927,7 +1935,6 @@ const rule0Issues: DataQualityIssue[] =
                                 ? tMarket("healthCenter.backfill.send")
                                 : tMarket("healthCenter.backfill.runcodal")}
                         </Button>
-
                         <Button
                             type="button"
                             onClick={handleRunTsetmcBackfill}
@@ -1942,9 +1949,20 @@ const rule0Issues: DataQualityIssue[] =
                                 ? tMarket("healthCenter.backfill.receive")
                                 : tMarket("healthCenter.backfill.runtsetmc")}
                         </Button>
-                    </div>
-                                        
-                    <Button
+                        <Button
+                            type="button"
+                            onClick={handleRunTsetmcBackfill}
+                            disabled={                            
+                               !canRebuildHoldingHistory ||                               
+                               tsetmcBackfillMutation.isPending}
+                            className="whitespace-nowrap"
+                        >
+                            {tsetmcBackfillMutation.isPending
+                                ? tMarket("healthCenter.backfill.receive")
+                                : tMarket("healthCenter.backfill.runMalekiat")}
+                        </Button>
+                  </div>                                        
+                  <Button
                         type="button"
                         variant="outline"
                         onClick={() =>

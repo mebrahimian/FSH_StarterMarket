@@ -27,9 +27,17 @@ public sealed class PortfolioChildCompanyResolver(
             "اوراقمشارکت)پذیرفتهشدهدربورس(",
             "(حقتقدم)",
             "بازارخارجازبورس(otc)",
+            "(otc)بازارخارجازبورس",
             "دراوراقبهاداربادرآمدثابتکاریزما",
             "سایرسهامدرجشدهدربازارهایپایهفرابورس"
         };
+
+    public static bool IsExcludedPortfolioName(string? rawCompanyName)
+    {
+        return !string.IsNullOrWhiteSpace(rawCompanyName) &&
+            ExcludedPortfolioNames.Contains(
+                NormalizeForMatch(rawCompanyName));
+    }
     private async Task<int?> EnsureRightsMasterInfoAsync(
     int parentCompanyId,
     string rightsFSortSymbol,
@@ -132,7 +140,7 @@ public sealed class PortfolioChildCompanyResolver(
     {
         string fSortName = NormalizeForMatch(rawCompanyName);
 
-        if (ExcludedPortfolioNames.Contains(fSortName))
+        if (IsExcludedPortfolioName(rawCompanyName))
         {
             return new PortfolioChildCompanyResolution(
                 CompanyId: null,

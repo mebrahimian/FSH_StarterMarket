@@ -51,7 +51,6 @@ public sealed class CodalBackgroundJob(
             .CollectIncrementalAsync(
                 cancellationToken);
     }
-
     public async Task RunScheduledIncrementalAsync(CancellationToken cancellationToken)
     {
         CodalIncrementalScheduleSetting setting =
@@ -79,14 +78,12 @@ public sealed class CodalBackgroundJob(
             cancellationToken)
             .ConfigureAwait(false);
     }
-
     [AutomaticRetry(Attempts = 0)]
     public Task RunSymbolBackfillAsync(string symbol, string fromDate, string toDate)
     {
         return collectorService
             .CollectSymbolBackfillAsync(symbol, fromDate, toDate, CancellationToken.None);
     }
-
     [AutomaticRetry(Attempts = 0)]
     public Task RunInsightSymbolBackfillAsync(
         string symbol,
@@ -108,7 +105,6 @@ public sealed class CodalBackgroundJob(
             toDate,
             CancellationToken.None);
     }
-
     [AutomaticRetry(Attempts = 0)]
     public Task RunHistoricalRebuildAsync()
     {
@@ -124,34 +120,29 @@ public sealed class CodalBackgroundJob(
                 frozenToDate,
                 true, CancellationToken.None);
     }
-    [AutomaticRetry(Attempts = 0)]
+    [AutomaticRetry(Attempts = 0)]   
     public async Task RunParsePendingAsync(
-     CancellationToken cancellationToken)
+    CancellationToken cancellationToken)
     {
         bool shouldContinue = await collectorService
-                               .ParsePendingDisclosuresAsync(cancellationToken);
+            .ParsePendingDisclosuresAsync(cancellationToken);
+
         if (!shouldContinue)
         {
             return;
         }
-        if (!configuration.GetValue<bool>("HangfireOptions:ParsePendingAutoContinue", true))
+
+        if (!configuration.GetValue<bool>(
+            "HangfireOptions:ParsePendingAutoContinue", true))
         {
             return;
         }
 
         bool hasPending = await dbContext.Disclosures
-            .FromSqlRaw(
-                """
-        SELECT d.*
-        FROM marketintelligence.Disclosures d
-        INNER JOIN dbo.ErrHealthCenter e
-            ON e.Value = d.TracingNo
-        WHERE e.status = 0
-          AND d.Rt = 2
-          AND d.Let IN (58, 6)
-        """)
-            .AnyAsync(cancellationToken);
-
+            .AnyAsync(
+                x => x.SalesParseStatus == DisclosureParseStatus.Pending &&
+                     x.Let == 58,
+                cancellationToken);
 
         if (!hasPending)
         {
@@ -159,8 +150,8 @@ public sealed class CodalBackgroundJob(
         }
 
         string queue =
-    configuration["HangfireOptions:ParsePendingQueue"]
-    ?? "default";
+            configuration["HangfireOptions:ParsePendingQueue"]
+            ?? "default";
 
         jobService.Enqueue<CodalBackgroundJob>(
             queue,

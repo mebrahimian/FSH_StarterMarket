@@ -349,6 +349,7 @@ export type CompanyProfile = {
     firstDailyPriceDate: string | null;
     lastDailyPriceRunAt: string | null;
     monthlyPeriodEndDate: string | null;
+    monthlyReportingType: number | null;
     monthlyReportCountSince1398: number;
     monthlyPublishDateTime: string | null;
 };

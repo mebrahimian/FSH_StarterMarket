@@ -78,6 +78,7 @@
       "toDate": "تا تاریخ",
       "runcodal": "تکمیل اطلاعات Codal",
       "runtsetmc": "تکمیل اطلاعات Tsetmc",
+      "runMalekiat": "تکمیل تاریخچه مالکیت",
       "send": "در حال ارسال...",
       "receive": "در حال دریافت...",
       "queued": "Job با موفقیت در صف قرار گرفت. JobId: {{jobId}}",

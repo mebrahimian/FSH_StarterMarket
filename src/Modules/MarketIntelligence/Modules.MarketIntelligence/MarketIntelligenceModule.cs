@@ -15,10 +15,11 @@ using FSH.Modules.MarketIntelligence.Features.v1.FiscalYearSales;
 using FSH.Modules.MarketIntelligence.Features.v1.PortfolioMatching;
 using FSH.Modules.MarketIntelligence.Features.v1.PortfolioValuation;
 using FSH.Modules.MarketIntelligence.Features.v1.PortfolioViewer;
-using FSH.Modules.MarketIntelligence.Features.v1.UserSubscriptions;
 using FSH.Modules.MarketIntelligence.Features.v1.RealMoneyFlow;
+using FSH.Modules.MarketIntelligence.Features.v1.UserSubscriptions;
 using FSH.Modules.MarketIntelligence.Services.Benchmark;
 using FSH.Modules.MarketIntelligence.Services.Benchmark.Jobs;
+using FSH.Modules.MarketIntelligence.Services.Calculations;
 using FSH.Modules.MarketIntelligence.Services.Codal;
 using FSH.Modules.MarketIntelligence.Services.Codal.Configuration;
 using FSH.Modules.MarketIntelligence.Services.Codal.DataQuality;
@@ -37,7 +38,6 @@ using FSH.Modules.MarketIntelligence.Services.Portfolio;
 using FSH.Modules.MarketIntelligence.Services.Subscriptions;
 using FSH.Modules.MarketIntelligence.Services.Tsetmc;
 using FSH.Modules.MarketIntelligence.Services.Tsetmc.Jobs;
-
 using Hangfire;
 using Hangfire.Common;
 using Microsoft.AspNetCore.Builder;
@@ -51,8 +51,8 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Modules.MarketIntelligence.Authorization;
 using Modules.MarketIntelligence.Services.Codal.Processors;
-using FSH.Modules.MarketIntelligence.Services.Calculations;
 using static FSH.Framework.BuildingBlocks.Shared.Globalization.PersianTextNormalizer;
+using static FSH.Modules.MarketIntelligence.Services.Codal.Portfolio.PortfolioHoldingHistoryRebuildService;
 [assembly: FshModule(typeof(FSH.Modules.MarketIntelligence.MarketIntelligenceModule), 600)]
 
 namespace FSH.Modules.MarketIntelligence
@@ -88,11 +88,19 @@ namespace FSH.Modules.MarketIntelligence
             builder.Services.AddHttpClient<CodalReportHtmlDownloader>(
                     client => client.Timeout = TimeSpan.FromMinutes(5));
             builder.Services.AddScoped<InvestmentPortfolioReader>();
+
             builder.Services.AddScoped<PortfolioHistoryRebuildService>();
+            builder.Services.AddScoped<PortfolioHoldingHistoryRebuildService>();
+            builder.Services.AddScoped<PortfolioHoldingHistoryBatchRebuildService>();
             builder.Services.AddScoped<PortfolioValuationReportCalculatorService>();
             builder.Services.AddScoped<PortfolioValuationBackfillService>();
-            builder.Services.AddScoped<ICodalDisclosureProcessor, InvestmentPortfolioProcessor>();
+
+            builder.Services.AddScoped<InvestmentPortfolioProcessor>();
+            builder.Services.AddScoped<ICodalDisclosureProcessor>(
+                sp => sp.GetRequiredService<InvestmentPortfolioProcessor>());
+
             builder.Services.AddScoped<ICodalDisclosureProcessor, CapitalIncreaseRegistrationProcessor>();
+
             builder.Services.AddScoped<CapitalIncreaseReconciliationService>();
             builder.Services.AddScoped<CodalDataQualityAuditService>();
             builder.Services.AddScoped<DailyPriceMarketPriceProvider>();
@@ -583,6 +591,7 @@ namespace FSH.Modules.MarketIntelligence
                               FirstDailyPriceDate, 
                               LastDailyPriceRunAt,
                               MonthlyPeriodEndDate,
+                              CAST(MonthlyReportingType AS int) AS MonthlyReportingType,
                               MonthlyReportCountSince1398,
                               MonthlyPublishDateTime
                           FROM marketintelligence.CompanyProfileView
@@ -942,6 +951,75 @@ namespace FSH.Modules.MarketIntelligence
                                         });
                 });
             /////////
+
+            group.MapPost("/portfolio/holding-history/rebuild",
+                async Task<IResult> (
+                    RebuildHoldingHistoryRequest request,
+                    PortfolioHoldingHistoryRebuildService rebuildService,
+                    CancellationToken cancellationToken) =>
+                {
+                    if(request.ParentCompanyId <= 0)
+                    {
+                        return Results.BadRequest(new
+                        {
+                            message = "Invalid holding history rebuild request."
+                        });
+                    }
+                    try
+                    {
+
+                        int processedMonths = await rebuildService.RebuildAsync(
+                            request.ParentCompanyId,
+                            cancellationToken);
+                        if (processedMonths == 0)
+                        {
+                            return Results.NotFound(new
+                            {
+                                message = "No portfolio reports found in the requested range."
+                            });
+                        }
+
+                        return Results.Ok(new
+                        {
+                            parentCompanyId = request.ParentCompanyId,
+                            processedMonths,
+                            message = "Holding history rebuilt successfully."
+                        });
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        return Results.BadRequest(new
+                        {
+                            message = ex.Message
+                        });
+                    }
+
+                })
+                .WithName("RebuildPortfolioHoldingHistory")
+                .WithSummary("Rebuilds holding history from existing monthly portfolio positions")
+                .RequirePermission(
+                    MarketIntelligencePermissions.CodalOperations.Execute);
+
+            group.MapPost("/portfolio/holding-history/rebuild-all",
+                (IJobService jobService) =>
+                {
+                    string jobId =
+                        jobService.Enqueue<PortfolioHoldingHistoryBatchRebuildService>(
+                            service => service.RunAsync(CancellationToken.None));
+
+                    return Results.Accepted(
+                        value: new
+                        {
+                            jobId,
+                            message = "Holding history batch rebuild queued."
+                        });
+                })
+                .WithName("RebuildAllPortfolioHoldingHistories")
+                .WithSummary(
+                    "Queues holding history rebuild for all eligible holding companies")
+                .RequirePermission(
+                    MarketIntelligencePermissions.CodalOperations.Execute);
+
             group.MapPost("/portfolio/holding-assets/bootstrap",
                   async (
                           PortfolioHoldingAssetBootstrapService bootstrapService,
@@ -1221,6 +1299,7 @@ namespace FSH.Modules.MarketIntelligence
             DateTime? FirstDailyPriceDate,
             string? LastDailyPriceRunAt,
             string? MonthlyPeriodEndDate,
+            int? MonthlyReportingType,
             int MonthlyReportCountSince1398,
             DateTime? MonthlyPublishDateTime);
 

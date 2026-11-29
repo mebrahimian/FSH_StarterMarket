@@ -1,4 +1,5 @@
 ﻿using FSH.Framework.Core.Domain;
+using static FSH.Framework.BuildingBlocks.Shared.Globalization.PersianTextNormalizer;
 
 namespace FSH.Modules.MarketIntelligence.Domain;
 
@@ -21,7 +22,7 @@ public sealed class InvestmentPortfolioHoldingPeriod :
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(holdingAssetId);
         ArgumentOutOfRangeException.ThrowIfNegative(currentQuantity);
 
-        ParentSymbol = parentSymbol.Trim();
+        ParentSymbol = NormalizeForMatch(parentSymbol);
         HoldingAssetId = holdingAssetId;
         ChangeDate = changeDate;
         CurrentQuantity = currentQuantity;
