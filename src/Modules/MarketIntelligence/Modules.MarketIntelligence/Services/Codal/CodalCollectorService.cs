@@ -1,4 +1,4 @@
-﻿using static FSH.Framework.BuildingBlocks.Shared.Globalization.PersianTextNormalizer;
+using static FSH.Framework.BuildingBlocks.Shared.Globalization.PersianTextNormalizer;
 using FSH.Framework.Shared.Dates;
 using FSH.Modules.MarketIntelligence.Contracts.Dtos;
 using FSH.Modules.MarketIntelligence.Data;
@@ -255,14 +255,57 @@ public sealed class CodalCollectorService : ICodalCollectorService
                       _processors.Where(x => x.CanProcess(disclosure))
                                  .ToList();
 
-            foreach (ICodalDisclosureProcessor processor in processors)
+            string stage = "Parse";
+
+            try
             {
-                await processor.ProcessAsync(
+                foreach (ICodalDisclosureProcessor processor in processors)
+                {
+                    stage = $"Parse:{processor.GetType().Name}";
+
+                    await processor.ProcessAsync(
+                        disclosure,
+                        cancellationToken);
+                }
+
+                stage = "Insight";
+
+                await _insightPipeline.ProcessAsync(
                     disclosure,
                     cancellationToken);
             }
-           
-            await _insightPipeline.ProcessAsync(disclosure, cancellationToken);
+            catch (Exception ex) when (
+                ex is FormatException or
+                System.Text.Json.JsonException or
+                HttpRequestException)
+            {
+                _dbContext.ChangeTracker.Clear();
+
+                bool logged = await _processingLogService.TryLogAsync(
+                    operation: "Incremental",
+                    stage: stage,
+                    level: 3,
+                    exception: ex,
+                    status: "Incomplete",
+                    tracingNo: disclosure.TracingNo,
+                    cancellationToken: cancellationToken);
+
+                if (!logged)
+                {
+                    throw new InvalidOperationException(
+                        $"Unable to persist Incremental failure. " +
+                        $"TracingNo={disclosure.TracingNo}",
+                        ex);
+                }
+
+                if (_logger.IsEnabled(LogLevel.Warning))
+                    _logger.LogWarning(
+                        ex,
+                        "Incremental disclosure processing failed. " +
+                        "TracingNo={TracingNo}, Stage={Stage}",
+                        disclosure.TracingNo,
+                        stage);
+            }
             
         }
       //  await RetryMissingPortfoliosAsync(cancellationToken);

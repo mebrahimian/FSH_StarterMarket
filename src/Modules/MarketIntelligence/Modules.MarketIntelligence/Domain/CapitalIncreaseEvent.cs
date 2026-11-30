@@ -1,4 +1,4 @@
-﻿using FSH.Framework.Core.Domain;
+using FSH.Framework.Core.Domain;
 
 namespace Modules.MarketIntelligence.Domain;
 
@@ -73,7 +73,8 @@ public sealed class CapitalIncreaseEvent :
         decimal? retainedEarnings,
         decimal? reserves,
         decimal? sharePremium,
-        decimal? revaluationSurplus)
+        decimal? revaluationSurplus,
+        Guid? expectedPreviousDisclosureId = null)
     {
         if (disclosureId == Guid.Empty)
         {
@@ -82,8 +83,16 @@ public sealed class CapitalIncreaseEvent :
                 nameof(disclosureId));
         }
 
+        if (expectedPreviousDisclosureId.HasValue &&
+            CodalDisclosureId != expectedPreviousDisclosureId)
+        {
+            throw new InvalidOperationException(
+                "Previous capital disclosure does not match.");
+        }
+
         if (CodalDisclosureId.HasValue &&
-            CodalDisclosureId.Value != disclosureId)
+            CodalDisclosureId.Value != disclosureId &&
+            !expectedPreviousDisclosureId.HasValue)
         {
             throw new InvalidOperationException(
                 "Capital increase is already linked to another disclosure.");

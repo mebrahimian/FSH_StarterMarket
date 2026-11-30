@@ -1,4 +1,4 @@
-﻿using FSH.Modules.MarketIntelligence.Data;
+using FSH.Modules.MarketIntelligence.Data;
 using FSH.Modules.MarketIntelligence.Domain;
 using FSH.Modules.MarketIntelligence.Services.Codal.Readers;
 using Microsoft.EntityFrameworkCore;
@@ -18,7 +18,8 @@ public sealed class CapitalIncreaseRegistrationProcessor(
     {
         ArgumentNullException.ThrowIfNull(disclosure);
 
-        return !string.IsNullOrWhiteSpace(disclosure.Title) &&
+        return disclosure.Let == 28 &&
+               !string.IsNullOrWhiteSpace(disclosure.Title) &&
                disclosure.Title.Contains(
                    "آگهی ثبت افزایش سرمایه",
                    StringComparison.Ordinal);
@@ -137,17 +138,54 @@ public sealed class CapitalIncreaseRegistrationProcessor(
 
         CapitalIncreaseEvent capitalEvent = matches[0];
 
+        Guid? previousDisclosureId = null;
+
         if (capitalEvent.CodalDisclosureId.HasValue &&
             capitalEvent.CodalDisclosureId.Value != disclosure.Id)
         {
-            if (logger.IsEnabled(LogLevel.Warning))
+            Guid linkedId = capitalEvent.CodalDisclosureId.Value;
+
+            Disclosure? linkedDisclosure =
+                await dbContext.Disclosures
+                    .AsNoTracking()
+                    .SingleOrDefaultAsync(
+                        x => x.Id == linkedId,
+                        cancellationToken);
+
+            bool validAmendment =
+                linkedDisclosure is not null &&
+                linkedDisclosure.Let == 28 &&
+                disclosure.Title.Contains(
+                    "اصلاحیه",
+                    StringComparison.Ordinal) &&
+                NormalizeForMatch(linkedDisclosure.Symbol) ==
+                    normalizedSymbol &&
+                disclosure.PublishDateTime.HasValue &&
+                linkedDisclosure.PublishDateTime.HasValue &&
+                disclosure.PublishDateTime.Value >
+                    linkedDisclosure.PublishDateTime.Value &&
+                (
+                    disclosure.PreviousVersionTracingNo.HasValue
+                        ? disclosure.PreviousVersionTracingNo.Value ==
+                            linkedDisclosure.TracingNo
+                        : capitalEvent.AssemblyDate == assemblyDate &&
+                          capitalEvent.RegistrationDate == registrationDate
+                );
+
+            if (!validAmendment)
             {
-                logger.LogWarning(
-                    "Capital event {EventId} is already linked to another disclosure.",
-                    capitalEvent.Id);
+                if (logger.IsEnabled(LogLevel.Warning))
+                {
+                    logger.LogWarning(
+                        "Capital registration {TracingNo}: replacement rejected for event {EventId}.",
+                        disclosure.TracingNo,
+                        capitalEvent.Id);
+                }
+
+                return;
             }
 
-            return;
+            previousDisclosureId = linkedId;
         }
 
         bool linkedElsewhere =
@@ -175,7 +213,8 @@ public sealed class CapitalIncreaseRegistrationProcessor(
             registration.RetainedEarnings,
             registration.Reserves,
             registration.SharePremium,
-            registration.RevaluationSurplus);
+            registration.RevaluationSurplus,
+            expectedPreviousDisclosureId: previousDisclosureId);
 
         await dbContext.SaveChangesAsync(cancellationToken);
 
@@ -202,8 +241,12 @@ public sealed class CapitalIncreaseRegistrationProcessor(
         decimal calculatedCapital = shares / 1000m;
 
         // Allow rounding to whole million IRR in Codal.
+        decimal tolerance = Math.Max(
+            0.5m,
+            capitalMillionRials * 0.000001m);
+
         return Math.Abs(
-            calculatedCapital - capitalMillionRials) <= 0.5m;
+            calculatedCapital - capitalMillionRials) <= tolerance;
     }
 
     private static DateOnly ParsePersianDate(string value)

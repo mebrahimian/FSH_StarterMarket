@@ -1,4 +1,4 @@
-﻿using static FSH.Framework.BuildingBlocks.Shared.Globalization.PersianTextNormalizer;
+using static FSH.Framework.BuildingBlocks.Shared.Globalization.PersianTextNormalizer;
 using FSH.Framework.Shared.Utilities;
 using FSH.Modules.MarketIntelligence.Data;
 using FSH.Modules.MarketIntelligence.Domain;
@@ -546,7 +546,7 @@ public sealed class InvestmentPortfolioProcessor(
                             periodEndDate,
                             cancellationToken);
 
-                    await ApplyHoldingEntryExitAsync(
+                    await TryApplyHoldingEntryExitAsync(
                         disclosure.Symbol,
                         previousPortfolio,
                         entities,
@@ -599,7 +599,7 @@ public sealed class InvestmentPortfolioProcessor(
                         periodEndDate,
                         cancellationToken);
 
-                await ApplyHoldingEntryExitAsync(
+                await TryApplyHoldingEntryExitAsync(
                     disclosure.Symbol,
                     previousPortfolio,
                     entities,
@@ -934,6 +934,45 @@ public sealed class InvestmentPortfolioProcessor(
                     previousPeriodEndDate)
             .ToListAsync(cancellationToken);
     }
+    private async Task TryApplyHoldingEntryExitAsync(
+        string parentSymbol,
+        IReadOnlyList<InvestmentPortfolioPosition> previousPortfolio,
+        IReadOnlyList<InvestmentPortfolioPosition> currentPortfolio,
+        string currentPeriodEndDate,
+        CancellationToken cancellationToken)
+    {
+        var unresolvedPosition = previousPortfolio
+            .Concat(currentPortfolio)
+            .FirstOrDefault(x =>
+                !x.ChildCompanyId.HasValue &&
+                x.EndingQuantity.HasValue &&
+                x.EndingQuantity.Value != 0m &&
+                !PortfolioChildCompanyResolver
+                    .IsExcludedPortfolioName(x.RawCompanyName));
+
+        if (unresolvedPosition is not null)
+        {
+            if (logger.IsEnabled(LogLevel.Warning))
+                logger.LogWarning(
+                    "Holding history deferred. " +
+                    "Symbol={Symbol}, CompanyName={CompanyName}, " +
+                    "Period={Period}, Reason=MissingChildCompanyId",
+                    parentSymbol,
+                    unresolvedPosition.RawCompanyName,
+                    unresolvedPosition.PeriodEndDate);
+
+            return;
+        }
+
+        await ApplyHoldingEntryExitAsync(
+            parentSymbol,
+            previousPortfolio,
+            currentPortfolio,
+            currentPeriodEndDate,
+            cancellationToken);
+    }
+
+
     internal async Task ApplyHoldingEntryExitAsync(
     string parentSymbol,
     IReadOnlyList<InvestmentPortfolioPosition> previousPortfolio,

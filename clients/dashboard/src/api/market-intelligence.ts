@@ -1076,3 +1076,25 @@ export function getRealMoneyFlowReport(
     );
 }
 
+
+export type HoldingHistoryRebuildResponse = {
+    parentCompanyId: number;
+    processedMonths: number;
+    message: string;
+};
+
+export function rebuildHoldingHistory(
+    parentCompanyId: number,
+): Promise<HoldingHistoryRebuildResponse> {
+    return apiFetch<HoldingHistoryRebuildResponse>(
+        "/api/v1/marketintelligence/portfolio/holding-history/rebuild",
+        {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ parentCompanyId }),
+            timeoutMs: 300_000,
+        },
+    );
+}

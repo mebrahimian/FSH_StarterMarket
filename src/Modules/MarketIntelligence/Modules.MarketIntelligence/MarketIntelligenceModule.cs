@@ -1,4 +1,4 @@
-﻿using Asp.Versioning;
+using Asp.Versioning;
 using FSH.Framework.Jobs.Services;
 using FSH.Framework.Persistence;
 using FSH.Framework.Shared.Constants;
@@ -341,7 +341,75 @@ namespace FSH.Modules.MarketIntelligence
                    });
                }).RequirePermission(MarketIntelligencePermissions.CodalOperations.Execute);
 
-            group.MapPost("/codal/capital-increase-backfill-test",
+            group.MapPost("/codal/capital-increase-reprocess/{tracingNo:long}",
+                async Task<IResult> (
+                    long tracingNo,
+                    MarketIntelligenceDbContext dbContext,
+                    IEnumerable<ICodalDisclosureProcessor> processors,
+                    CancellationToken cancellationToken) =>
+                {
+                    var disclosure = await dbContext.Disclosures
+                        .AsNoTracking()
+                        .SingleOrDefaultAsync(
+                            x => x.TracingNo == tracingNo,
+                            cancellationToken);
+
+                    if (disclosure is null)
+                    {
+                        return Results.NotFound(new
+                        {
+                            tracingNo,
+                            message = "Disclosure not found."
+                        });
+                    }
+
+                    var processor = processors
+                        .OfType<CapitalIncreaseRegistrationProcessor>()
+                        .Single();
+
+                    if (!processor.CanProcess(disclosure))
+                    {
+                        return Results.BadRequest(new
+                        {
+                            tracingNo,
+                            message = "Not a capital registration disclosure."
+                        });
+                    }
+
+                    await processor.ProcessAsync(
+                        disclosure,
+                        cancellationToken);
+
+                    var linkedEvents = await dbContext.CapitalIncreaseEvents
+                        .AsNoTracking()
+                        .Where(x => x.CodalDisclosureId == disclosure.Id)
+                        .Select(x => new
+                        {
+                            eventId = x.Id,
+                            x.InstrumentId,
+                            x.AssemblyDate,
+                            x.RegistrationDate,
+                            x.PreviousCapital,
+                            x.NewCapital
+                        })
+                        .ToListAsync(cancellationToken);
+
+                    return Results.Ok(new
+                    {
+                        tracingNo,
+                        symbol = disclosure.Symbol,
+                        linked = linkedEvents.Count == 1,
+                        linkedEvents,
+                        message = linkedEvents.Count == 1
+                            ? "Capital registration linked successfully."
+                            : "Processing completed without a unique linked event."
+                    });
+                })
+                .WithName("ReprocessCapitalIncreaseRegistration")
+                .RequirePermission(
+                    MarketIntelligencePermissions.CodalOperations.Execute);
+
+group.MapPost("/codal/capital-increase-backfill-test",
                 (IJobService jobService) =>
                 {
                     const int startPage = 299;                    

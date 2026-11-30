@@ -33,6 +33,7 @@ import {
     getSalesPerformanceRebuildStatus,
     updateCodalIncrementalSchedule,
     queueCodalInsightSymbolBackfill,
+    rebuildHoldingHistory,
     backfillTsetmcPrices,
     getCompanyProfiles,
     getBackgroundJobStatuses,
@@ -204,6 +205,22 @@ export function MarketHealthCenterPage() {
             );
         },
     });
+    const holdingHistoryRebuildMutation = useMutation({
+        mutationFn: rebuildHoldingHistory,
+
+        onSuccess: (result) => {
+            setBackfillMessage(
+                `تاریخچه مالکیت با موفقیت بازسازی شد — ${result.processedMonths.toLocaleString()} ماه پردازش شد.`,
+            );
+        },
+
+        onError: (error) => {
+            setBackfillMessage(
+                `خطا در بازسازی تاریخچه مالکیت: ${error instanceof Error ? error.message : String(error)}`,
+            );
+        },
+    });
+
     const tsetmcBackfillMutation = useMutation({
         mutationFn: backfillTsetmcPrices,
 
@@ -436,6 +453,22 @@ const selectedBackfillCompany = companyProfiles.find(
 
 const canRebuildHoldingHistory =
     selectedBackfillCompany?.monthlyReportingType === 2;
+
+const handleRunHoldingHistoryRebuild = () => {
+    if (
+        !selectedBackfillCompany ||
+        !canRebuildHoldingHistory
+    ) {
+        return;
+    }
+
+    setBackfillMessage("");
+
+    holdingHistoryRebuildMutation.mutate(
+        selectedBackfillCompany.companyId,
+    );
+};
+
 
 const insightRepairMode = true; // TEMPORARY
 
@@ -1951,13 +1984,13 @@ const rule0Issues: DataQualityIssue[] =
                         </Button>
                         <Button
                             type="button"
-                            onClick={handleRunTsetmcBackfill}
+                            onClick={handleRunHoldingHistoryRebuild}
                             disabled={                            
                                !canRebuildHoldingHistory ||                               
-                               tsetmcBackfillMutation.isPending}
+                               holdingHistoryRebuildMutation.isPending}
                             className="whitespace-nowrap"
                         >
-                            {tsetmcBackfillMutation.isPending
+                            {holdingHistoryRebuildMutation.isPending
                                 ? tMarket("healthCenter.backfill.receive")
                                 : tMarket("healthCenter.backfill.runMalekiat")}
                         </Button>
