@@ -987,6 +987,55 @@ group.MapPost("/codal/capital-increase-backfill-test",
                 }).RequirePermission(MarketIntelligencePermissions
                                     .CodalOperations
                                     .Execute);
+            group.MapPost("/insights/sales-performance/rebuild/{companyId:int}",
+                async Task<IResult> (
+                    int companyId,
+                    MarketIntelligenceDbContext dbContext,
+                    SalesPerformanceSnapshotService snapshotService,
+                    CancellationToken cancellationToken) =>
+                {
+                    if (companyId <= 0)
+                    {
+                        return Results.BadRequest("Invalid CompanyId.");
+                    }
+                    var periods = await dbContext.MonthlyActivitySummaries
+                       .AsNoTracking()
+                       .Where(x =>
+                           x.CompanyId == companyId &&
+                           x.PeriodAmount.HasValue &&
+                           x.PeriodEndDate.Length >= 7)
+                       .Select(x => x.PeriodEndDate)
+                       .Distinct()
+                       .OrderBy(x => x)
+                       .ToListAsync(cancellationToken);
+                    if (periods.Count == 0)
+                    {
+                        return Results.NotFound("No valid summaries found.");
+                    }
+                    int rebuilt = 0;
+                    foreach (string period in periods)
+                    {
+                        var snapshot = await snapshotService.RebuildAsync(
+                            companyId,
+                            period,
+                            cancellationToken);
+                        if (snapshot is not null)
+                        {
+                            rebuilt++;
+                        }
+                    }
+                    return Results.Ok(new
+                    {
+                        companyId,
+                        totalPeriods = periods.Count,
+                        rebuilt,
+                        skipped = periods.Count - rebuilt
+                    });
+                })
+                .WithName("RebuildCompanySalesPerformanceSnapshots")
+                .WithSummary("Rebuilds sales performance snapshots for a company")
+                .RequirePermission(
+                MarketIntelligencePermissions.CodalOperations.Execute);
 
             group.MapPost("/insights/sales-performance/rebuild-missing",
                        (IJobService jobService) =>
