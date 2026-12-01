@@ -17,4 +17,5 @@ public sealed record PortfolioValuationItemDto(
     int? ListedPositionCount,
     int? PricedListedPositionCount,
     bool IsHistorical,
-    bool IsLocked = false);
+    bool IsLocked = false,
+    DateTimeOffset? CalculatedAt = null);

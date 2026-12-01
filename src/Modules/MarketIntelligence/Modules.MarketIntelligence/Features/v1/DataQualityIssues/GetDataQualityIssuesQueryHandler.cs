@@ -170,8 +170,15 @@ public sealed class GetDataQualityIssuesQueryHandler(
                 !dbContext.InvestmentPortfolioPositions
                     .Any(position =>
                         position.DisclosureId == disclosure.Id) &&
-
-                // Ignore reports replaced by newer portfolio positions.
+                        // Ignore reports replaced by a valid direct amendment.
+                !dbContext.Disclosures.Any(amendment =>
+                        amendment.PreviousVersionTracingNo == disclosure.TracingNo &&
+                        amendment.Symbol == disclosure.Symbol &&
+                        amendment.Let == disclosure.Let &&
+                        amendment.Rt == disclosure.Rt &&
+                        dbContext.InvestmentPortfolioPositions.Any(position =>
+                        position.DisclosureId == amendment.Id)) &&
+                        // Ignore reports replaced by newer portfolio positions.
                 !dbContext.InvestmentPortfolioReportMetadata
                     .Any(metadata =>
                         metadata.DisclosureId == disclosure.Id &&

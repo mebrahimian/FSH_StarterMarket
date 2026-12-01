@@ -1,0 +1,89 @@
+using FSH.Modules.MarketIntelligence.Data;
+using Microsoft.EntityFrameworkCore;
+using System.Text.RegularExpressions;
+
+namespace FSH.Modules.MarketIntelligence.Services.Codal.Processors;
+
+internal static class MonthlyActivitySummaryRepair
+{
+    public static async Task<MonthlyActivitySummary?> ResolveAsync(
+        MarketIntelligenceDbContext dbContext,
+        MonthlyActivitySummary? existingSummary,
+        Guid disclosureId,
+        string? symbol,
+        string? title,
+        string? periodEndDate,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(symbol) ||
+            string.IsNullOrWhiteSpace(periodEndDate) ||
+            !MatchesTitle(title, periodEndDate))
+        {
+            return existingSummary;
+        }
+
+        // Preserve the existing amendment precedence.
+        if (existingSummary is not null &&
+            existingSummary.DisclosureId != disclosureId)
+        {
+            return existingSummary;
+        }
+
+        var staleSummaries = await dbContext.MonthlyActivitySummaries
+            .Where(x =>
+                x.DisclosureId == disclosureId &&
+                x.Symbol == symbol &&
+                x.PeriodEndDate != periodEndDate)
+            .OrderByDescending(x => x.ParsedAt)
+            .ThenBy(x => x.Id)
+            .ToListAsync(cancellationToken);
+
+        if (staleSummaries.Count == 0)
+        {
+            return existingSummary;
+        }
+
+        if (existingSummary is null)
+        {
+            existingSummary = staleSummaries[0];
+
+            existingSummary.CorrectPeriodEndDate(periodEndDate);
+
+            staleSummaries.RemoveAt(0);
+        }
+
+        dbContext.MonthlyActivitySummaries.RemoveRange(
+            staleSummaries);
+
+        return existingSummary;
+    }
+
+    private static bool MatchesTitle(
+        string? title,
+        string periodEndDate)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return false;
+        }
+
+        string normalized = title.Replace('ي', 'ی');
+
+        for (int i = 0; i < 10; i++)
+        {
+            normalized = normalized
+                .Replace("۰۱۲۳۴۵۶۷۸۹"[i], "0123456789"[i])
+                .Replace("٠١٢٣٤٥٦٧٨٩"[i], "0123456789"[i]);
+        }
+
+        var match = Regex.Match(
+            normalized,
+            @"منتهی\s+به\s*(\d{4}/\d{2}/\d{2})");
+
+        return match.Success &&
+            string.Equals(
+                match.Groups[1].Value,
+                periodEndDate,
+                StringComparison.Ordinal);
+    }
+}

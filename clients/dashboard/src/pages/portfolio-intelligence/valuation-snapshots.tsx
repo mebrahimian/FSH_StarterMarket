@@ -64,7 +64,23 @@ export default function PortfolioValuationSnapshotsPage() {
             maximumFractionDigits: decimals,
         });
     };
+    const formatCalculatedAt = (value: string | null | undefined,    
+         ): string => {
+                        if (!value) return "—";
 
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "—";
+    return new Intl.DateTimeFormat(locale, {
+    calendar: "persian",
+        timeZone: "Asia/Tehran",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+       }).format(date).replace(/\s*AP\b/g, "").trim();
+    };
     // Refresh automatically every 60 seconds.
     useEffect(() => {
         const timer = window.setInterval(() => {
@@ -475,7 +491,8 @@ const totalCount = data?.totalCount ?? 0;
                                             </div>
                                         </td>
                                         <td className="p-3">
-                                            {item.periodEndDate}
+                                            {item.periodEndDate?.replace(/\d/g, d =>                                            
+                                            Number(d).toLocaleString(locale))}
                                         </td>
                                        <td className={[                                       
                                           "p-3 tabular-nums",                                          
@@ -487,8 +504,18 @@ const totalCount = data?.totalCount ?? 0;
                                                  ? "bg-rose-500/20"                                                 
                                                  : "",    ].join(" ")}>                                                 
                                           {item.isLocked                                          
-                                             ? lockedValue                                             
-                                             : formatNumber(item.currentPortfolioValue)}                                             
+                                              ? lockedValue                                              
+                                              : (<>                                              
+                                                  {formatNumber(item.currentPortfolioValue)}                                                  
+                                                  {item.calculatedAt && (
+                                                    <div className="mt-1 text-xs text-muted-foreground whitespace-nowrap text-start">                                                    
+                                                        <span dir="ltr">                                                        
+                                                           {formatCalculatedAt(item.calculatedAt)}                                                           
+                                                        </span>                                                        
+                                                    </div>)}
+                                                 </>                                                 
+                                                 )                                                 
+                                          }                                            
                                         </td>
                                         <td className="p-3 tabular-nums">
                                             {item.isLocked                                            
@@ -508,7 +535,8 @@ const totalCount = data?.totalCount ?? 0;
                                                     : (<>
                                                          {formatNumber(item.currentSharePrice)}
                                                          <div className="mt-1 text-xs text-muted-foreground">
-                                                             {item.currentSharePriceTradeDate}
+                                                             {item.currentSharePriceTradeDate?.replace(/\d/g, d =>                                                             
+                                                                Number(d).toLocaleString(locale))}
                                                          </div>
                                                          </>
                                                       )                                                      

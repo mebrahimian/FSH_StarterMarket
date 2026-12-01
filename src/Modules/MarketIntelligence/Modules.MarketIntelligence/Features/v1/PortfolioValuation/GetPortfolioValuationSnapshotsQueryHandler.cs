@@ -171,7 +171,10 @@ public sealed class GetPortfolioValuationSnapshotsQueryHandler(
                 PricedListedPositionCount: latest
                     ? snapshot.CurrentPricedPositionCount
                     : snapshot.PreviousPricedPositionCount ?? 0,
-                IsHistorical: !latest));
+                IsHistorical: !latest,
+                CalculatedAt: latest
+                   ? snapshot.CurrentCalculatedAt
+                   : snapshot.PreviousCalculatedAt));
         }
 
         bool ascending = string.Equals(

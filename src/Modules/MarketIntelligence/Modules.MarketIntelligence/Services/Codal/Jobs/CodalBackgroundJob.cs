@@ -79,6 +79,15 @@ public sealed class CodalBackgroundJob(
             .ConfigureAwait(false);
     }
     [AutomaticRetry(Attempts = 0)]
+    public Task RunReprocessDisclosuresAsync(
+    long[] tracingNos,
+    CancellationToken cancellationToken)
+    {
+        return collectorService.ReprocessDisclosuresAsync(
+            tracingNos,
+            cancellationToken);
+    }
+    [AutomaticRetry(Attempts = 0)]
     public Task RunSymbolBackfillAsync(string symbol, string fromDate, string toDate)
     {
         return collectorService

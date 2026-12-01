@@ -11,5 +11,8 @@ public interface ICodalCollectorService
     Task CollectCapitalIncreaseBackfillChunkAsync(int startPage, int endPage, CancellationToken cancellationToken = default);
     Task CollectDisclosuresOnlyAsync(string fromDate, string toDate,
         CancellationToken cancellationToken = default);
+    Task ReprocessDisclosuresAsync(
+    long[] tracingNos,
+    CancellationToken cancellationToken = default);
 
 }

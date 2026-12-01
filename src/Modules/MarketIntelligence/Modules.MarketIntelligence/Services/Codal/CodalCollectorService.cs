@@ -277,7 +277,8 @@ public sealed class CodalCollectorService : ICodalCollectorService
             catch (Exception ex) when (
                 ex is FormatException or
                 System.Text.Json.JsonException or
-                HttpRequestException)
+                HttpRequestException or
+                System.IO.InvalidDataException)
             {
                 _dbContext.ChangeTracker.Clear();
 
@@ -310,6 +311,143 @@ public sealed class CodalCollectorService : ICodalCollectorService
         }
       //  await RetryMissingPortfoliosAsync(cancellationToken);
         _logger.LogInformation("Disclosure Reading is completed.");
+    }
+    public async Task ReprocessDisclosuresAsync(
+    long[] tracingNos,
+    CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(tracingNos);
+
+        tracingNos = tracingNos.Distinct().ToArray();
+
+        if (tracingNos.Length == 0)
+        {
+            return;
+        }
+
+        var targets = await _dbContext.Disclosures
+            .AsNoTracking()
+            .Where(x => tracingNos.Contains(x.TracingNo))
+            .OrderBy(x => x.PublishDateTime)
+            .ThenBy(x => x.TracingNo)
+            .Select(x => new
+            {
+                x.Id,
+                x.TracingNo
+            })
+            .ToListAsync(cancellationToken);
+
+        if (targets.Count != tracingNos.Length)
+        {
+            throw new InvalidOperationException(
+                $"Expected {tracingNos.Length} disclosures, " +
+                $"but found {targets.Count}.");
+        }
+
+        int completed = 0;
+        int incomplete = 0;
+        int skipped = 0;
+        int processed = 0;
+
+        foreach (var target in targets)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            processed++;
+
+            Console.WriteLine(
+                $"Reprocess {processed}/{targets.Count}, " +
+                $"TracingNo={target.TracingNo}");
+
+            var disclosure = await _dbContext.Disclosures
+                .SingleAsync(
+                    x => x.Id == target.Id,
+                    cancellationToken);
+
+            string stage = "Parse";
+
+            try
+            {
+                var processors = _processors
+                    .Where(x => x.CanProcess(disclosure))
+                    .ToList();
+
+                if (processors.Count == 0)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                foreach (ICodalDisclosureProcessor processor in processors)
+                {
+                    stage = $"Parse:{processor.GetType().Name}";
+
+                    await processor.ProcessAsync(
+                        disclosure,
+                        cancellationToken);
+                }
+
+                stage = "Insight";
+
+                await _insightPipeline.ProcessAsync(
+                    disclosure,
+                    cancellationToken);
+
+                completed++;
+            }
+            catch (Exception ex) when (
+                ex is FormatException or
+                System.Text.Json.JsonException or
+                HttpRequestException or
+                System.IO.InvalidDataException)
+            {
+                _dbContext.ChangeTracker.Clear();
+
+                incomplete++;
+
+                bool logged = await _processingLogService.TryLogAsync(
+                    operation: "Reprocess",
+                    stage: stage,
+                    level: 3,
+                    exception: ex,
+                    status: "Incomplete",
+                    tracingNo: target.TracingNo,
+                    cancellationToken: cancellationToken);
+
+                if (!logged)
+                {
+                    throw new InvalidOperationException(
+                        $"Unable to persist Reprocess failure. " +
+                        $"TracingNo={target.TracingNo}",
+                        ex);
+                }
+
+                if (_logger.IsEnabled(LogLevel.Warning))
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "Disclosure reprocessing failed. " +
+                        "TracingNo={TracingNo}, Stage={Stage}",
+                        target.TracingNo,
+                        stage);
+                }
+            }
+            finally
+            {
+                _dbContext.ChangeTracker.Clear();
+            }
+        }
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            _logger.LogInformation(
+            "Reprocess completed. Total={Total}, " +
+            "Completed={Completed}, Incomplete={Incomplete}, " +
+            "Skipped={Skipped}",
+            targets.Count,
+            completed,
+            incomplete,
+            skipped);
+        }
     }
     public async Task CollectDisclosuresOnlyAsync(string fromDate, string toDate, CancellationToken cancellationToken = default)
     {

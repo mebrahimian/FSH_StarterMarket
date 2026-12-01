@@ -1,11 +1,13 @@
 ﻿using FSH.Modules.MarketIntelligence.Data;
 using FSH.Modules.MarketIntelligence.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace FSH.Modules.MarketIntelligence.Services.Jobs;
 
 public sealed class BackgroundJobStatusService(
-    MarketIntelligenceDbContext dbContext)
+    MarketIntelligenceDbContext dbContext,
+    ILogger<BackgroundJobStatusService> logger)
 {
     public async Task StartedAsync(
         string jobCode,
@@ -87,6 +89,8 @@ public sealed class BackgroundJobStatusService(
             .SaveChangesAsync(cancellationToken)
             .ConfigureAwait(false);
     }
+#pragma warning disable CA1031 // Preserve the original job exception.
+
     public async Task ExecuteAsync(string jobCode, string jobName, Func<Task> action, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(jobCode);
@@ -114,13 +118,30 @@ public sealed class BackgroundJobStatusService(
         }
         catch (Exception exception)
         {
-            await FailedAsync(
-                jobCode,
-                exception,
-                cancellationToken)
-                .ConfigureAwait(false);
+            try
+            {
+                dbContext.ChangeTracker.Clear();
+
+                await FailedAsync(
+                    jobCode,
+                    exception,
+                    cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception statusException)
+            {
+                if (logger.IsEnabled(LogLevel.Error))
+                {
+                    logger.LogError(
+                        statusException,
+                        "Failed to persist job failure status. JobCode={JobCode}",
+                        jobCode);
+                }
+            }
+
 
             throw;
         }
     }
+#pragma warning restore CA1031
 }

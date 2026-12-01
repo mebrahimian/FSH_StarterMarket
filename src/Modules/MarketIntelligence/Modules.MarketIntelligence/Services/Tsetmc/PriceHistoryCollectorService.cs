@@ -332,11 +332,30 @@ public sealed class PriceHistoryCollectorService(
                     !string.IsNullOrWhiteSpace(x.InsCode) &&
                     instrumentByInsCode.ContainsKey(x.InsCode))
                 .ToList();
-                
-        IReadOnlyCollection<ClientTypeAllItemDto> clientTypeAll =
-            await priceReader
+
+        HttpRequestException? clientTypeHistoryError = null;
+
+        IReadOnlyCollection<ClientTypeAllItemDto> clientTypeAll;
+
+        try
+        {
+            clientTypeAll = await priceReader
                 .GetClientTypeAllAsync(cancellationToken)
                 .ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+        {
+            clientTypeHistoryError = ex;
+
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning(
+                    ex,
+                    "TSETMC client type all failed. DailyPrice processing will continue.");
+            }
+
+            clientTypeAll = [];
+        }
 
         Dictionary<string, ClientTypeAllItemDto> clientTypeByInsCode =
             clientTypeAll
@@ -582,13 +601,8 @@ public sealed class PriceHistoryCollectorService(
                 }
                 else
                 {
-                    if (!previousDailyPrices.TryGetValue(instrumentId,
-                          out DailyPrice? previousPrice) ||
-                              previousPrice.LastPrice != newLastPrice ||
-                              previousPrice.ClosingPrice != newClosingPrice)
-                    {
-                        changedPriceInstrumentIds.Add(instrumentId);
-                    }
+                    changedPriceInstrumentIds.Add(instrumentId);
+
                     DailyPrice newDailyPrice = new(
                         instrumentId,
                         tradeDate,
@@ -632,13 +646,30 @@ public sealed class PriceHistoryCollectorService(
                  previousDailyPrice.BuyInstitutionalValue is null ||
                  previousDailyPrice.SellInstitutionalValue is null))
             {
-                IReadOnlyCollection<ClientTypeHistoryDto> history =
-                    await priceReader
+                IReadOnlyCollection<ClientTypeHistoryDto> history;
+                try
+                {
+                    history = await priceReader
                         .GetClientTypeHistoryAsync(
                             item.InsCode,
                             cancellationToken)
                         .ConfigureAwait(false);
+                }
+                catch (HttpRequestException ex)
+                {
+                    clientTypeHistoryError ??= ex;
 
+                    if (logger.IsEnabled(LogLevel.Warning))
+                    {
+                        logger.LogWarning(
+                            ex,
+                            "TSETMC client type history failed. InstrumentId={InstrumentId}, InsCode={InsCode}",
+                            instrumentId,
+                            item.InsCode);
+                    }
+
+                    history = [];
+                }
                 ClientTypeHistoryDto? previousClientType =
                     history.FirstOrDefault(x =>
                         ToDate(x.RecDate) ==
@@ -667,14 +698,33 @@ public sealed class PriceHistoryCollectorService(
 
             decimal? pe = ToNullableDecimal(item.PE);
 
-            InstrumentInfoDto? instrumentInfo =
-                await priceReader
+            InstrumentInfoDto? instrumentInfo;
+
+            try
+            {
+                instrumentInfo = await priceReader
                     .GetInstrumentInfoAsync(
                         item.InsCode,
                         cancellationToken)
                     .ConfigureAwait(false);
+            }
+            catch (HttpRequestException ex)
+            {
+                clientTypeHistoryError ??= ex;
 
-             decimal? sectorPe = instrumentInfo?.Eps?.SectorPE;
+                if (logger.IsEnabled(LogLevel.Warning))
+                {
+                    logger.LogWarning(
+                        ex,
+                        "TSETMC instrument info failed. InstrumentId={InstrumentId}, InsCode={InsCode}",
+                        instrumentId,
+                        item.InsCode);
+                }
+
+                continue;
+            }
+
+            decimal? sectorPe = instrumentInfo?.Eps?.SectorPE;
 
             decimal? salesPerShare =
                 instrumentInfo?.Eps?.SalesPerShare;
@@ -757,16 +807,25 @@ public sealed class PriceHistoryCollectorService(
 
         var strategy = dbContext.Database.CreateExecutionStrategy();
 
+        Exception? transactionFailure = null;
+
         await strategy.ExecuteAsync(async () =>
         {
-            await using var transaction =
-                await dbContext.Database.BeginTransactionAsync(
-                    cancellationToken);
-
-            await dbContext.SaveChangesAsync(cancellationToken);
+            if (transactionFailure is not null)
+            {
+                throw new InvalidOperationException(
+                    "Price transaction failed. A fresh job execution is required.",
+                    transactionFailure);
+            }
 
             try
             {
+                await using var transaction =
+                    await dbContext.Database.BeginTransactionAsync(
+                        cancellationToken);
+
+                await dbContext.SaveChangesAsync(cancellationToken);
+
                 foreach (int companyId in affectedPortfolioCompanyIds)
                 {
                     await calculationChangeService.MarkChangedAsync(
@@ -774,16 +833,14 @@ public sealed class PriceHistoryCollectorService(
                         "PortfolioValuation",
                         cancellationToken);
                 }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogError(
-                    ex,
-                    "Failed to mark portfolio valuations after TSETMC price update. AffectedCompanies={Count}",
-                    affectedPortfolioCompanyIds.Count);
-            }
 
-            await transaction.CommitAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                transactionFailure = ex;
+                throw;
+            }
         });
         if (matchedCompanyIds.Length > 0)
         {
@@ -811,7 +868,12 @@ public sealed class PriceHistoryCollectorService(
                 .ConfigureAwait(false);
             
         }
-
+        if (clientTypeHistoryError is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo
+                .Capture(clientTypeHistoryError)
+                .Throw();
+        }
         if (logger.IsEnabled(LogLevel.Information))
         {
             logger.LogInformation(

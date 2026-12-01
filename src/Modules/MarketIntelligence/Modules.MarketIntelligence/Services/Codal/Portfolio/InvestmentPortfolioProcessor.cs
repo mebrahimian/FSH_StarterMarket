@@ -441,7 +441,7 @@ public sealed class InvestmentPortfolioProcessor(
                 previousDisclosure.PublishDateTime.Value >=
                     disclosure.PublishDateTime.Value)
             {
-                throw new InvalidOperationException(
+                throw new System.IO.InvalidDataException(
                     $"Invalid portfolio correction relationship. " +
                     $"TracingNo={disclosure.TracingNo}, " +
                     $"PreviousTracingNo={supersededTracingNo}");
@@ -449,7 +449,7 @@ public sealed class InvestmentPortfolioProcessor(
 
             if (entities.Count == 0)
             {
-                throw new InvalidOperationException(
+                throw new System.IO.InvalidDataException(
                     $"Correction has no portfolio positions. " +
                     $"TracingNo={disclosure.TracingNo}");
             }

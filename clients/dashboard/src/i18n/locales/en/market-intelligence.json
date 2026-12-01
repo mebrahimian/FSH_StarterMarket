@@ -114,7 +114,7 @@
     "close": "Close Schedule"
   },
 
-  "portfolioMatching": "Portfolio Matching",
+  "portfolioMatching": "Portfolio Match",
   "jobStatus": "Job Status",
   "missingPortfolio": "Portfolio not recorded {{period}}",
   "codalDisclosureIssue": "Codal disclosure issue {{period}}",

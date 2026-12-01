@@ -94,7 +94,13 @@ public sealed class BackgroundJobStatus : BaseEntity<int>, IGlobalEntity
                 ? (long)(now - LastStartAt.Value).TotalMilliseconds
                 : null;
 
-        LastError = exception.ToString();
+        const int maxErrorLength = 4000;
+
+        string error = exception.ToString();
+
+        LastError = error.Length > maxErrorLength
+            ? error[..maxErrorLength]
+            : error;
         UpdatedAt = now;
     }
 }

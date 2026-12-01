@@ -911,8 +911,9 @@ export type PortfolioValuationItem = {
     discountToPortfolioValuePercent: number | null;
     listedPositionCount: number | null;
     pricedListedPositionCount: number | null;
-    isHistorical: boolean;
-    isLocked: boolean;
+    isHistorical: boolean;    
+    isLocked: boolean;    
+    calculatedAt?: string | null;
 };
 export type PortfolioValuationResponse = {
     items: PortfolioValuationItem[];

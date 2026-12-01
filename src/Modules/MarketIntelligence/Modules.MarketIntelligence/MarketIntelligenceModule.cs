@@ -725,21 +725,50 @@ group.MapPost("/codal/capital-increase-backfill-test",
             })
               .RequireAuthorization();
             ////////////////////
+            group.MapPost("/codal/reprocess-disclosures",
+                (long[] tracingNos, IJobService jobService) =>
+                {
+                    if (tracingNos is null || tracingNos.Length == 0)
+                    {
+                        return Results.BadRequest("TracingNos are required.");
+                    }
+                    if (tracingNos.Any(x => x <= 0))
+                    {
+                        return Results.BadRequest("Invalid TracingNo.");
+                    }
+                    long[] targets = tracingNos
+                    .Distinct()
+                    .ToArray();
+                    string jobId = jobService.Enqueue<CodalBackgroundJob>(
+                        "development",
+                        job => job.RunReprocessDisclosuresAsync(
+                            targets,
+                            CancellationToken.None));
+                    return Results.Ok(new
+                    {
+                        jobId,
+                        totalDisclosures = targets.Length,
+                        message = "Disclosure reprocessing queued."
+                    });
+                })
+                .WithName("ReprocessCodalDisclosures")
+                .RequirePermission(
+                MarketIntelligencePermissions.CodalOperations.Execute);
             group.MapPost("/codal/parse-pending",
-    (IJobService jobService, IConfiguration configuration) =>
-    {
-        string queue =
-            configuration["HangfireOptions:ParsePendingQueue"]
-            ?? "default";
-
-        string jobId =
-            jobService.Enqueue<CodalBackgroundJob>(
-                queue,
-                job => job.RunParsePendingAsync(CancellationToken.None));
-    })
+                (IJobService jobService, IConfiguration configuration) =>
+                {
+                    string queue =
+                    configuration["HangfireOptions:ParsePendingQueue"]
+                    ?? "default";
+                    string jobId =
+                    jobService.Enqueue<CodalBackgroundJob>(
+                        queue,
+                        job => job.RunParsePendingAsync(CancellationToken.None));
+                })
                 .RequirePermission(MarketIntelligencePermissions
-                                  .CodalOperations
-                                  .Execute);
+                .CodalOperations
+                .Execute);
+
             group.MapPost("/tsetmc/prices/backfill/{instrumentId:int}",
                   async Task<IResult> (int instrumentId,
                         PriceHistoryCollectorService collectorService,
