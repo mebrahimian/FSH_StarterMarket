@@ -9,7 +9,8 @@ namespace FSH.Modules.MarketIntelligence.Services.Portfolio;
 public sealed class PortfolioValuationIncrementalService(
     MarketIntelligenceDbContext dbContext,
     PortfolioValuationReportCalculatorService calculatorService,
-    PortfolioValuationSnapshotService snapshotService)
+    PortfolioValuationSnapshotService snapshotService,
+    CalculationChangeService calculationChangeService)
 {
     public async Task<int> RunAsync(
     DateOnly evaluationDate,
@@ -112,17 +113,38 @@ public sealed class PortfolioValuationIncrementalService(
 
                 var period = periods[i];
 
-                // The previous period is valued immediately
-                // before the next report's first publication.
-                DateOnly valuationDate =
-                    i + 1 < periods.Length
-                        ? DateOnly.FromDateTime(
-                            periods[i + 1].FirstPublishedAt)
-                            .AddDays(-1)
-                        : evaluationDate;
+                DateOnly firstPublicationDate =
+    DateOnly.FromDateTime(period.FirstPublishedAt);
 
-                if (valuationDate <
-                    DateOnly.FromDateTime(period.FirstPublishedAt))
+                DateTime? nextPublicationAt =
+                    i + 1 < periods.Length
+                        ? periods[i + 1].FirstPublishedAt
+                        : null;
+
+                bool sameDayPublication =
+                    nextPublicationAt.HasValue &&
+                    DateOnly.FromDateTime(nextPublicationAt.Value)
+                        == firstPublicationDate;
+                DateOnly valuationDate;
+
+                if (!nextPublicationAt.HasValue)
+                {
+                    valuationDate = evaluationDate;
+                }
+                else if (sameDayPublication)
+                {
+                    valuationDate = firstPublicationDate;
+                }
+                else
+                {
+                    valuationDate = DateOnly
+                        .FromDateTime(nextPublicationAt.Value)
+                        .AddDays(-1);
+                }
+
+                if (valuationDate < firstPublicationDate ||
+                    (nextPublicationAt.HasValue &&
+                     nextPublicationAt.Value <= period.FirstPublishedAt))
                 {
                     throw new InvalidOperationException(
                         $"Invalid publication chronology. " +
@@ -133,7 +155,9 @@ public sealed class PortfolioValuationIncrementalService(
                 var report = period.Revisions
                     .Where(r =>
                         DateOnly.FromDateTime(
-                            r.PublishDateTime!.Value) <= valuationDate)
+                            r.PublishDateTime!.Value) <= valuationDate &&
+                        (!nextPublicationAt.HasValue ||
+                         r.PublishDateTime!.Value < nextPublicationAt.Value))
                     .OrderByDescending(r => r.PublishDateTime)
                     .ThenByDescending(r => r.TracingNo)
                     .FirstOrDefault();
@@ -201,7 +225,13 @@ public sealed class PortfolioValuationIncrementalService(
                     cancellationToken: cancellationToken);
                 processed++;
             }
-
+            if (processed > 0)
+            {
+                await calculationChangeService.MarkChangedAsync(
+                    companyId,
+                    "PortfolioPerformance",
+                    cancellationToken);
+            }
             await transaction.CommitAsync(cancellationToken);
 
             return processed;

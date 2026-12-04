@@ -7,7 +7,6 @@ public sealed class PortfolioValuationIncrementalBackgroundJob(
     PortfolioValuationBatchIncrementalService batchService,
     ILogger<PortfolioValuationIncrementalBackgroundJob> logger)
 {
-    [Queue("portfolio")]
     [AutomaticRetry(Attempts = 0)]
     public async Task RunAllAsync(CancellationToken cancellationToken)
     {

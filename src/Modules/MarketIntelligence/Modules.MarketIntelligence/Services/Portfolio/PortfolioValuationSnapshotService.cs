@@ -111,6 +111,171 @@ public sealed class PortfolioValuationSnapshotService(
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 
+    public async Task<bool> InsertHistoricalAsync(
+    int companyId,
+    string periodEndDate,
+    Guid disclosureId,
+    PortfolioValuationAggregate valuation,
+    DateOnly valuationAsOfDate,
+    CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(companyId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(periodEndDate);
+        ArgumentNullException.ThrowIfNull(valuation);
+
+        if (disclosureId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "DisclosureId is required.",
+                nameof(disclosureId));
+        }
+
+        if (dbContext.Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException(
+                "Historical insertion requires an active transaction.");
+        }
+
+        var existingSnapshots =
+    await dbContext.PortfolioValuationSnapshots
+        .AsNoTracking()
+        .Where(x => x.CompanyId == companyId)
+        .ToListAsync(cancellationToken);
+
+        bool exists = existingSnapshots.Any(x =>
+            string.Equals(
+                x.PeriodEndDate,
+                periodEndDate,
+                StringComparison.Ordinal));
+
+        if (exists)
+        {
+            return false;
+        }
+
+        bool hasLaterSnapshot = existingSnapshots.Any(x =>
+            string.CompareOrdinal(
+                x.PeriodEndDate,
+                periodEndDate) > 0);
+
+        if (!hasLaterSnapshot)
+        {
+            throw new InvalidOperationException(
+                $"Historical insertion requires a later snapshot. " +
+                $"CompanyId={companyId}, " +
+                $"Period={periodEndDate}");
+        }
+
+        var previous = existingSnapshots
+            .Where(x =>
+                string.CompareOrdinal(
+                    x.PeriodEndDate,
+                    periodEndDate) < 0)
+            .OrderByDescending(
+                x => x.PeriodEndDate,
+                StringComparer.Ordinal)
+            .FirstOrDefault();
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        var snapshot = new PortfolioValuationSnapshot
+        {
+            CompanyId = companyId,
+            PeriodEndDate = periodEndDate,
+            CreatedAt = now,
+            UpdatedAt = now,
+            FrozenAt = now
+        };
+
+        if (previous is not null)
+        {
+            CopyToPrevious(snapshot, previous);
+        }
+
+        SetCurrent(
+            snapshot,
+            disclosureId,
+            valuation,
+            valuationAsOfDate,
+            now);
+
+        dbContext.PortfolioValuationSnapshots.Add(snapshot);
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        return true;
+    }
+    internal async Task RepairHistoricalAsync(
+    int companyId,
+    string periodEndDate,
+    Guid disclosureId,
+    PortfolioValuationAggregate valuation,
+    DateOnly valuationAsOfDate,
+    CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(companyId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(periodEndDate);
+        ArgumentNullException.ThrowIfNull(valuation);
+
+        if (disclosureId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "DisclosureId is required.",
+                nameof(disclosureId));
+        }
+
+        if (dbContext.Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException(
+                "Historical repair requires an active transaction.");
+        }
+
+        var snapshot = await dbContext.PortfolioValuationSnapshots
+            .SingleOrDefaultAsync(
+                x => x.CompanyId == companyId &&
+                     x.PeriodEndDate == periodEndDate,
+                cancellationToken);
+
+        if (snapshot is null)
+        {
+            throw new InvalidOperationException(
+                $"Historical snapshot not found. " +
+                $"CompanyId={companyId}, Period={periodEndDate}");
+        }
+
+        if (!snapshot.FrozenAt.HasValue)
+        {
+            throw new InvalidOperationException(
+                "Active snapshots must use the incremental process.");
+        }
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        SetCurrent(
+            snapshot,
+            disclosureId,
+            valuation,
+            valuationAsOfDate,
+            now);
+
+        snapshot.UpdatedAt = now;
+
+        var dependentSnapshots =
+            await dbContext.PortfolioValuationSnapshots
+                .Where(x =>
+                    x.CompanyId == companyId &&
+                    x.PreviousPeriodEndDate == periodEndDate)
+                .ToListAsync(cancellationToken);
+
+        foreach (var dependentSnapshot in dependentSnapshots)
+        {
+            CopyToPrevious(dependentSnapshot, snapshot);
+
+            dependentSnapshot.UpdatedAt = now;
+        }
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+    }
     private static void SetCurrent(
         PortfolioValuationSnapshot snapshot,
         Guid disclosureId,

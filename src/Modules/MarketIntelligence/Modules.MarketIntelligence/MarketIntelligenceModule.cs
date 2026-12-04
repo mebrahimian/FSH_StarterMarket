@@ -49,6 +49,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
+using FSH.Modules.MarketIntelligence.Features.v1.Performance;
 using Modules.MarketIntelligence.Authorization;
 using Modules.MarketIntelligence.Services.Codal.Processors;
 using static FSH.Framework.BuildingBlocks.Shared.Globalization.PersianTextNormalizer;
@@ -141,8 +142,10 @@ namespace FSH.Modules.MarketIntelligence
             builder.Services.AddScoped<CalculationWorkCompletionService>();
             builder.Services.AddScoped<CalculationWorkLeaseService>();
             builder.Services.AddScoped<CalculationLeaseHeartbeat>();
-            builder.Services.AddScoped<ICalculationTaskHandler,
-                    PortfolioValuationCalculationHandler>();
+            builder.Services.AddScoped<ICalculationTaskHandler, PortfolioValuationCalculationHandler>();
+            builder.Services.AddScoped<PortfolioPerformanceAnalyzer>();
+            builder.Services.AddScoped<PortfolioPerformanceSnapshotService>();
+            builder.Services.AddScoped<ICalculationTaskHandler, PortfolioPerformanceCalculationHandler>();
             builder.Services.AddScoped<CalculationTaskExecutor>();
             builder.Services.AddScoped<CalculationWorkProcessor>();
             if (builder.Configuration.GetValue<bool>("MarketIntelligence:Calculations:EnableWorker"))
@@ -198,6 +201,7 @@ namespace FSH.Modules.MarketIntelligence
             group.MapApproveUserPaymentEndpoint();
             group.MapGetPortfolioByDisclosureIdEndpoint();
             group.MapGetPortfolioValuationSnapshotsEndpoint();
+            group.MapGetPerformanceEndpoints();
             group.MapGetDataQualityIssuesEndpoint();
             group.MapGetCodalIncrementalScheduleEndpoint();
             group.MapUpdateCodalIncrementalScheduleEndpoint();
@@ -1210,11 +1214,14 @@ group.MapPost("/codal/capital-increase-backfill-test",
             /////////////
 
             group.MapPost("/portfolio-valuation/backfill-all",
-                (IJobService jobService) =>
+                (IJobService jobService, IHostEnvironment environment) =>
                 {
-                    string jobId =
-                        jobService.Enqueue<PortfolioValuationBackgroundJob>(
-                            job => job.RunAllAsync(CancellationToken.None));
+                    string queue = environment.IsDevelopment()
+                       ? "development"
+                       : "default";
+                    string jobId = jobService.Enqueue<PortfolioValuationBackgroundJob>(
+                       queue,
+                       job => job.RunAllAsync(CancellationToken.None));
 
                     return Results.Accepted(
                         value: new
@@ -1346,16 +1353,16 @@ group.MapPost("/codal/capital-increase-backfill-test",
             
             if (jobManager is not null)
             {                
-                //jobManager.AddOrUpdate(
-                //    "market-intelligence-codal-incremental",
-                //    Job.FromExpression<CodalBackgroundJob>(
-                //        job => job.RunScheduledIncrementalAsync(
-                //            CancellationToken.None)),
-                //    "*/5 * * * *",
-                //    new RecurringJobOptions
-                //    {
-                //        TimeZone = TimeZoneInfo.Utc,
-                //    });
+                jobManager.AddOrUpdate(
+                    "market-intelligence-codal-incremental",
+                    Job.FromExpression<CodalBackgroundJob>(
+                        job => job.RunScheduledIncrementalAsync(
+                            CancellationToken.None)),
+                    "*/5 * * * *",
+                    new RecurringJobOptions
+                    {
+                        TimeZone = TimeZoneInfo.Utc,
+                    });
                 
                 jobManager.AddOrUpdate(
                     "market-intelligence-tsetmc-incremental-morning",

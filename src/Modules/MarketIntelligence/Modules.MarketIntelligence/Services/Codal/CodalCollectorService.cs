@@ -18,6 +18,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using FSH.Modules.MarketIntelligence.Services.Portfolio;
 
 namespace FSH.Modules.MarketIntelligence.Services.Codal;
 
@@ -31,6 +32,8 @@ public sealed class CodalCollectorService : ICodalCollectorService
     private readonly DisclosureInsightPipeline _insightPipeline;
     private readonly CodalProcessingLogService _processingLogService;
     private readonly IConfiguration _configuration;
+    private readonly PortfolioHoldingHistoryRebuildService _holdingHistoryRebuildService;
+    private readonly PortfolioHoldingAssetBootstrapService _holdingAssetBootstrapService;
     public CodalCollectorService(
         ICodalClient codalClient, 
         MarketIntelligenceDbContext dbContext,
@@ -40,7 +43,9 @@ public sealed class CodalCollectorService : ICodalCollectorService
         IEnumerable<ICodalDisclosureProcessor> processors,
         ICompanyRegistry companyRegistry,
         CodalProcessingLogService processingLogService,
-        DisclosureInsightPipeline insightPipeline)
+        DisclosureInsightPipeline insightPipeline,
+        PortfolioHoldingHistoryRebuildService holdingHistoryRebuildService,
+        PortfolioHoldingAssetBootstrapService holdingAssetBootstrapService)
     {
         _codalClient = codalClient;
         _dbContext = dbContext;
@@ -50,7 +55,8 @@ public sealed class CodalCollectorService : ICodalCollectorService
         _insightPipeline = insightPipeline;
         _processingLogService = processingLogService;
         _configuration = configuration;
-
+        _holdingHistoryRebuildService = holdingHistoryRebuildService;
+        _holdingAssetBootstrapService = holdingAssetBootstrapService;
     }
 
 #pragma warning disable S4144 // Temporary copy; will use ascending persistence order
@@ -1336,7 +1342,7 @@ public sealed class CodalCollectorService : ICodalCollectorService
         int processedCount = 0;
         int missingPeriodCount = 0;
         int outsidePeriodCount = 0;
-
+        bool monthlyPortfolioProcessed = false;
         string parseFromDate = normalizedFromDate;
         foreach (
             CodalLetterDto letter in
@@ -1467,6 +1473,11 @@ public sealed class CodalCollectorService : ICodalCollectorService
                     await portfolioProcessor.ProcessBackfillAsync(
                         disclosure,
                         cancellationToken);
+
+                    if (disclosure.Let == 58)
+                    {
+                        monthlyPortfolioProcessed = true;
+                    }
                 }
                 else
                 {
@@ -1479,7 +1490,69 @@ public sealed class CodalCollectorService : ICodalCollectorService
             }
             await _insightPipeline.ProcessAsync(disclosure, cancellationToken);
         }
+        if (monthlyPortfolioProcessed)
+        {
+            CompanyIdentity? company =
+                await _companyRegistry.FindBySymbolAsync(
+                    normalizedSymbol,
+                    cancellationToken);
 
+            if (company is not null)
+            {
+                int companyId = company.CompanyId;
+
+                int isHolding = await _dbContext.Database
+                    .SqlQuery<int>($"""
+                SELECT CASE WHEN EXISTS
+                (
+                    SELECT 1
+                    FROM marketintelligence.CompanyProfileView
+                    WHERE CompanyId = {companyId}
+                      AND MonthlyReportingType = 2
+                )
+                THEN 1 ELSE 0 END AS [Value]
+                """)
+                    .SingleAsync(cancellationToken);
+
+                if (isHolding == 1)
+                {
+                    if (_dbContext.ChangeTracker.HasChanges())
+                    {
+                        throw new InvalidOperationException(
+                            $"Unsaved changes before holding history rebuild. " +
+                            $"CompanyId={companyId}");
+                    }
+                    var bootstrapResult =
+                        await _holdingAssetBootstrapService.RunAsync(
+                            cancellationToken);
+
+                    if (_logger.IsEnabled(LogLevel.Information))
+                    {
+                        _logger.LogInformation(
+                            "Holding assets synchronized. " +
+                            "CreatedAssets={CreatedAssets}, " +
+                            "AssignedAliases={AssignedAliases}, " +
+                            "SkippedGroups={SkippedGroups}",
+                            bootstrapResult.CreatedAssets,
+                            bootstrapResult.AssignedAliases,
+                            bootstrapResult.SkippedGroups);
+                    }
+                    int rebuiltMonths =
+                        await _holdingHistoryRebuildService.RebuildAsync(
+                            companyId,
+                            cancellationToken);
+
+                    if (_logger.IsEnabled(LogLevel.Information))
+                    {
+                        _logger.LogInformation(
+                            "Symbol backfill holding history rebuilt. " +
+                            "CompanyId={CompanyId}, Months={Months}",
+                            companyId,
+                            rebuiltMonths);
+                    }
+                }
+            }
+        }
         if (_logger.IsEnabled(LogLevel.Information))
         {
             _logger.LogInformation("Targeted Codal backfill completed for {Symbol}. " +

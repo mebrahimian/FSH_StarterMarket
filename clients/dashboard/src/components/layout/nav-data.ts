@@ -89,7 +89,8 @@ export const topNavBottom: NavSpec[] = [
     },
 ];
 // Section accordion. Single-select — only one section open at a time.
-export const sections: NavSection[] = [
+export const sections: NavSection[] = 
+[
   {
     id: "operations",
     caption: "Operations",
@@ -153,9 +154,9 @@ export const sections: NavSection[] = [
             icon: HeartPulse,
             perm: "Permissions.MarketIntelligence.Disclosures.View",
         },
-  ],
-},
-{
+    ],
+  },
+  {
     id: "market-monitoring",
     caption: "Market Monitoring",
     captionKey: "sections.marketMonitoring",
@@ -169,8 +170,8 @@ export const sections: NavSection[] = [
             perm: "Permissions.MarketIntelligence.Disclosures.View",
         },
     ],
-},
-{
+  },
+  {
     id: "portfolio-intelligence",
     caption: "Portfolio Intelligence",
     captionKey: "sections.portfolioIntelligence",
@@ -182,6 +183,13 @@ export const sections: NavSection[] = [
             labelKey: "items.portfolioValuationSnapshots",
             icon: Activity,
             perm: "Permissions.MarketIntelligence.Disclosures.View",
+        },
+        {              
+            to: "/portfolio-intelligence/performance",            
+            label: "Portfolio Historical Performance",            
+            labelKey: "items.portfolioPerformance",            
+            icon: Activity,            
+            perm: "Permissions.MarketIntelligence.Disclosures.View",        
         },
         {
             to: "/portfolio-intelligence/ownership",
@@ -208,7 +216,29 @@ export const sections: NavSection[] = [
             icon: Activity,
         },
     ],
-},
+  },
+  {
+    id: "sales-intelligence",
+    caption: "Sales Intelligence",
+    captionKey: "sections.salesIntelligence",
+    icon: Activity,
+    items: [
+        {
+            to: "/sales-intelligence/monthly-sales",
+            label: "Monthly Sales (Snapshots)",
+            labelKey: "items.monthlySales",
+            icon: Activity,
+            perm: "Permissions.MarketIntelligence.Disclosures.View",
+        },
+        {
+            to: "/sales-intelligence/performance",
+            label: "Sales Historical Performance",
+            labelKey: "items.salesPerformance",
+            icon: Activity,
+            perm: "Permissions.MarketIntelligence.Disclosures.View",
+        },
+    ],
+  },
   {
     id: "catalog",
     caption: "Catalog",

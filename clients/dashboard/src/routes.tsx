@@ -92,6 +92,17 @@ const CapitalFlowPage = lazy(
 const PortfolioValuationSnapshotsPage = lazy(
     () => import("@/pages/portfolio-intelligence/valuation-snapshots")
 );
+const PortfolioPerformancePage = lazy(
+    () => import("@/pages/portfolio-intelligence/performance")
+);
+
+const MonthlySalesPage = lazy(
+    () => import("@/pages/sales-intelligence/monthly-sales")
+);
+
+const SalesPerformancePage = lazy(
+    () => import("@/pages/sales-intelligence/performance")
+);
 const PriceDivergencePage = lazy(
   () => import("@/pages/portfolio-intelligence/price-divergence")
 );
@@ -328,6 +339,10 @@ export const router = createBrowserRouter([
                 path: "portfolio-intelligence/valuations",
                 element: withSuspense(<PortfolioValuationSnapshotsPage />),
             },
+            {                
+                path: "portfolio-intelligence/performance",                
+                element: withSuspense(<PortfolioPerformancePage />),            
+            },
             {
                 path: "portfolio-intelligence/ownership",
                 element: withSuspense(<OwnershipNetworkPage />),
@@ -339,24 +354,54 @@ export const router = createBrowserRouter([
             {
                 path: "portfolio-intelligence/price-divergence",
                 element: withSuspense(<PriceDivergencePage />),
+            },            
+            {                
+                path: "portfolio-intelligence/insights",                
+                element: withSuspense(<PortfolioInsightsPage />),            
             },
-
-{
-    path: "portfolio-intelligence/insights",
-    element: withSuspense(<PortfolioInsightsPage />),
-},
+            {                
+                path: "sales-intelligence",                
+                element: (                    
+                    <Navigate                    
+                       to="/sales-intelligence/monthly-sales"                       
+                       replace/>),
+                   
+            },            
+            {                
+                path: "sales-intelligence/monthly-sales",                
+                element: withSuspense(<MonthlySalesPage />),            
+            },            
+            {                
+                path: "sales-intelligence/performance",                
+                element: withSuspense(<SalesPerformancePage />),            
+            },            
+            {                
+                path: "sales-intelligence",                
+                element: (                    
+                    <Navigate                    
+                       to="/sales-intelligence/monthly-sales"                       
+                       replace/>),                   
+            },            
+            {                
+                path: "sales-intelligence/monthly-sales",                
+                element: withSuspense(<MonthlySalesPage />),            
+            },            
+            {                
+                path: "sales-intelligence/performance",                
+                element: withSuspense(<SalesPerformancePage />),            
+            },
             {
                 path: "settings",
-                element: withSuspense(<SettingsLayout />),
-            children: [
-              { index: true, element: <Navigate to="profile" replace /> },
-              { path: "profile", element: withSuspense(<ProfileSettings />) },
-              { path: "security", element: withSuspense(<SecuritySettings />) },
-              { path: "appearance", element: withSuspense(<AppearanceSettings />) },
-              { path: "notifications", element: withSuspense(<NotificationsSettings />) },
-              { path: "api-keys", element: withSuspense(<ApiKeysSettings />) },
-            ],
-          },
+                element: withSuspense(<SettingsLayout />),                
+                children: [                    
+                    { index: true, element: <Navigate to="profile" replace /> },                    
+                    { path: "profile", element: withSuspense(<ProfileSettings />) },                    
+                    { path: "security", element: withSuspense(<SecuritySettings />) },                    
+                    { path: "appearance", element: withSuspense(<AppearanceSettings />) },                    
+                    { path: "notifications", element: withSuspense(<NotificationsSettings />) },                    
+                    { path: "api-keys", element: withSuspense(<ApiKeysSettings />) },                
+                ],                
+            },
         ],
       },
     ],

@@ -198,6 +198,31 @@ public sealed class InvestmentPortfolioProcessor(
                            NormalizeForMatch(disclosure.Symbol),
                            StringComparison.Ordinal))
         {
+            if (!updateHoldingPeriods)
+            {
+                bool hasStoredPortfolio =
+                    await dbContext.InvestmentPortfolioPositions
+                        .AnyAsync(
+                            x => x.DisclosureId == disclosure.Id,
+                            cancellationToken)
+                    ||
+                    await dbContext.InvestmentPortfolioReportMetadata
+                        .AnyAsync(
+                            x => x.DisclosureId == disclosure.Id,
+                            cancellationToken);
+
+                if (hasStoredPortfolio)
+                {
+                    throw new InvalidOperationException(
+                        $"Backfill portfolio symbol mismatch. " +
+                        $"Existing data preserved. " +
+                        $"TracingNo={disclosure.TracingNo}, " +
+                        $"DisclosureSymbol={disclosure.Symbol}, " +
+                        $"ReportSymbol={reportSymbol}");
+                }
+
+                return;
+            }
             int deletedPositions =
                 await dbContext.InvestmentPortfolioPositions
                     .Where(x => x.DisclosureId == disclosure.Id)
@@ -417,7 +442,16 @@ public sealed class InvestmentPortfolioProcessor(
 
             disclosure.AssignPreviousVersion(previousTracingNo);
         }
-
+        if (!updateHoldingPeriods &&
+            entities.Count == 0 &&
+            existing.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Backfill returned no portfolio positions. " +
+                $"Existing positions preserved. " +
+                $"TracingNo={disclosure.TracingNo}, " +
+                $"Period={periodEndDate}");
+        }
         dbContext.InvestmentPortfolioPositions.RemoveRange(existing);
 
         await dbContext.InvestmentPortfolioPositions

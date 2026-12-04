@@ -8,7 +8,6 @@ public sealed class PortfolioValuationBackgroundJob(
     PortfolioValuationBackfillService backfillService,
     ILogger<PortfolioValuationBackgroundJob> logger)
 {
-    [Queue("portfolio")]
     [AutomaticRetry(Attempts = 0)]
     public async Task RunAllAsync(
         CancellationToken cancellationToken)

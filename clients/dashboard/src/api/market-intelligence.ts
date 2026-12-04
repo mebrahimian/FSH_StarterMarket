@@ -1099,3 +1099,147 @@ export function rebuildHoldingHistory(
         },
     );
 }
+// ==================================================
+// Sales & Portfolio Performance
+// ==================================================
+
+export type PerformanceMode = "portfolio" | "sales";
+
+export type PerformanceHistoryWindow = {
+    months: number;
+    historicalChangePercent: number | null;
+    averageValue: number | null;
+    currentVsAveragePercent: number | null;
+    highValue: number | null;
+    highPeriod: string | null;
+    currentVsHighPercent: number | null;
+};
+
+export type PerformanceSnapshot = {
+    companyId: number;
+    periodEndDate: string;
+
+    currentValue: number | null;
+    previousYearValue: number | null;
+
+    monthlyYoYGrowthPercent: number | null;
+
+    threeMonthGrowthPercent: number | null;
+    previousYearThreeMonthGrowthPercent: number | null;
+
+    sixMonthGrowthPercent: number | null;
+    previousYearSixMonthGrowthPercent: number | null;
+
+    yearToDateGrowthPercent: number | null;
+    previousYearToDateGrowthPercent: number | null;
+
+    rollingThreeMonthAmount: number | null;
+    previousYearRollingThreeMonthAmount: number | null;
+
+    rollingSixMonthAmount: number | null;
+    previousYearRollingSixMonthAmount: number | null;
+
+    yearToDateAmount: number | null;
+    previousYearToDateAmount: number | null;
+
+    historyWindows: PerformanceHistoryWindow[];
+
+    availableHistoryMonths: number;
+
+    sourceValuationAsOfDate: string | null;
+    calculatedAt: string;
+};
+
+export type PerformanceCompanyItem = {
+    companyId: number;
+    symbol: string | null;
+    companyName: string | null;
+    isLocked: boolean;
+    hasLatestAccess: boolean;
+    snapshot: PerformanceSnapshot | null;
+};
+
+export type PerformanceResponse =
+    PagedResponse<PerformanceCompanyItem>;
+
+export type PerformanceHistoryResponse = {
+    companyId: number;
+    symbol: string | null;
+    companyName: string | null;
+    isLocked: boolean;
+    hasLatestAccess: boolean;
+    items: PerformanceSnapshot[];
+};
+
+export type PerformanceSortBy =
+    | "SYMBOL"
+    | "COMPANYNAME"
+    | "CURRENTVALUE"
+    | "MONTHLYYOY"
+    | "THREEMONTH"
+    | "SIXMONTH"
+    | "YTD";
+
+export type PerformanceQueryParams = {
+    search?: string;
+    pageNumber?: number;
+    pageSize?: number;
+    sortBy?: PerformanceSortBy;
+    sortDir?: "asc" | "desc";
+};
+
+// ==================================================
+// Performance snapshots
+// ==================================================
+
+export function getPerformanceSnapshots(
+    mode: PerformanceMode,
+    params: PerformanceQueryParams = {},
+): Promise<PerformanceResponse> {
+    const query = new URLSearchParams();
+
+    if (params.search?.trim()) {
+        query.set("search", params.search.trim());
+    }
+
+    query.set(
+        "pageNumber",
+        String(params.pageNumber ?? 1),
+    );
+
+    query.set(
+        "pageSize",
+        String(params.pageSize ?? 20),
+    );
+
+    if (params.sortBy) {
+        query.set("sortBy", params.sortBy);
+    }
+
+    if (params.sortDir) {
+        query.set("sortDir", params.sortDir);
+    }
+
+    return apiFetch<PerformanceResponse>(
+        `/api/v1/marketintelligence/performance/${mode}?${query.toString()}`,
+        {
+            timeoutMs: 30_000,
+        },
+    );
+}
+
+// ==================================================
+// Company performance history
+// ==================================================
+
+export function getPerformanceHistory(
+    mode: PerformanceMode,
+    companyId: number,
+): Promise<PerformanceHistoryResponse> {
+    return apiFetch<PerformanceHistoryResponse>(
+        `/api/v1/marketintelligence/performance/${mode}/${companyId}/history`,
+        {
+            timeoutMs: 30_000,
+        },
+    );
+}

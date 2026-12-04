@@ -12,6 +12,7 @@ public sealed class PortfolioValuationBackfillService(
     PortfolioValuationEligibilityService eligibilityService,
     PortfolioValuationReportCalculatorService calculatorService,
     PortfolioValuationSnapshotService snapshotService,
+    CalculationChangeService calculationChangeService,
     ILogger<PortfolioValuationBackfillService> logger)
 {
 
@@ -20,7 +21,7 @@ public sealed class PortfolioValuationBackfillService(
         int? companyId = null,
         CancellationToken cancellationToken = default)
     {
-        const string startPeriod = "1405/01/01";
+        const string startPeriod = "1399/01/01";
 
         if (companyId.HasValue)
         {
@@ -92,17 +93,19 @@ public sealed class PortfolioValuationBackfillService(
                         cancellationToken);
 
                     var periods = companyGroup
-                    .GroupBy(r => r.PeriodEndDate)
-                    .OrderBy(g => g.Key, StringComparer.Ordinal)
-                    .Select(g => new
-                    {
-                        PeriodEndDate = g.Key,
-                        FirstPublishedAt = g.Min(
-                            r => r.PublishDateTime!.Value),
-                        Revisions = g.ToArray()
-                    })
-                    .ToList();
-                    // Skip reports superseded before their publication.
+    .GroupBy(r => r.PeriodEndDate)
+    .OrderBy(g => g.Key, StringComparer.Ordinal)
+    .Select(g => new
+    {
+        PeriodEndDate = g.Key,
+        FirstPublishedAt = g.Min(
+            r => r.PublishDateTime!.Value),
+        Revisions = g.ToArray()
+    })
+    .ToList();
+
+                    // Skip reports superseded before publication.
+
                     periods = periods
                         .Where(current => !periods.Any(later =>
                             string.CompareOrdinal(
@@ -110,113 +113,144 @@ public sealed class PortfolioValuationBackfillService(
                                 current.PeriodEndDate) > 0 &&
                             later.FirstPublishedAt <= current.FirstPublishedAt))
                         .ToList();
-                    
 
-                    if (periods.Count > 0)
+                    // Load existing snapshot periods.
+
+                    List<string> existingPeriods =
+                        await dbContext.PortfolioValuationSnapshots
+                            .AsNoTracking()
+                            .Where(x => x.CompanyId == companyGroup.Key)
+                            .Select(x => x.PeriodEndDate)
+                            .ToListAsync(cancellationToken);
+
+                    HashSet<string> existingPeriodSet =
+                        existingPeriods.ToHashSet(StringComparer.Ordinal);
+
+                    string? latestExistingPeriod = existingPeriods
+                        .OrderByDescending(x => x, StringComparer.Ordinal)
+                        .FirstOrDefault();
+
+                    for (int i = 0; i < periods.Count; i++)
                     {
-                       int firstIndex = periods.FindIndex(p => 
-                             string.CompareOrdinal(
-                                 p.PeriodEndDate,
-                                 startPeriod) >= 0);
+                        cancellationToken.ThrowIfCancellationRequested();
 
-                       int beginIndex = firstIndex < 0
-                        ? periods.Count - 1
-                        : Math.Max(0, firstIndex - 1);
+                        var period = periods[i];
 
-                       for (int i = beginIndex; i < periods.Count; i++)
+                        if (string.CompareOrdinal(
+                                period.PeriodEndDate,
+                                startPeriod) < 0)
                         {
-                            cancellationToken.ThrowIfCancellationRequested();
+                            continue;
+                        }
 
-                            var period = periods[i];
+                        // Preserve every existing snapshot.
 
-                                DateOnly publishedDate = DateOnly.FromDateTime(period.FirstPublishedAt);
-                                DateOnly valuationDate = evaluationDate;
+                        if (existingPeriodSet.Contains(period.PeriodEndDate))
+                        {
+                            continue;
+                        }
 
-                                if (i + 1 < periods.Count)
-                                {
-                                    DateTime nextPublishedAt =
-                                        periods[i + 1].FirstPublishedAt;
+                        // New periods after the current snapshot belong
+                        // to the normal incremental process.
 
-                                    if (nextPublishedAt < period.FirstPublishedAt)
-                                    {
-                                        throw new InvalidOperationException(
-                                            $"Invalid publication chronology: " +
-                                            $"CompanyId={companyGroup.Key}, " +
-                                            $"Period={period.PeriodEndDate}");
-                                    }
+                        if (latestExistingPeriod is not null &&
+                            string.CompareOrdinal(
+                                period.PeriodEndDate,
+                                latestExistingPeriod) > 0)
+                        {
+                            continue;
+                        }
 
-                                    DateOnly nextPublishedDate =
-                                        DateOnly.FromDateTime(nextPublishedAt);
+                        DateOnly publishedDate =
+                            DateOnly.FromDateTime(period.FirstPublishedAt);
 
-                                    valuationDate = nextPublishedDate == publishedDate
-                                        ? publishedDate
-                                        : nextPublishedDate.AddDays(-1);
-                                }
+                        DateTime? nextPublicationAt =
+                            i + 1 < periods.Count
+                                ? periods[i + 1].FirstPublishedAt
+                                : null;
 
-                                if (valuationDate <
+                        DateOnly valuationDate = evaluationDate;
+
+                        if (nextPublicationAt.HasValue)
+                        {
+                            if (nextPublicationAt.Value <= period.FirstPublishedAt)
+                            {
+                                throw new InvalidOperationException(
+                                    $"Invalid publication chronology. " +
+                                    $"CompanyId={companyGroup.Key}, " +
+                                    $"Period={period.PeriodEndDate}");
+                            }
+
+                            DateOnly nextPublicationDate =
+                                DateOnly.FromDateTime(nextPublicationAt.Value);
+
+                            valuationDate =
+                                nextPublicationDate == publishedDate
+                                    ? publishedDate
+                                    : nextPublicationDate.AddDays(-1);
+                        }
+                        else if (latestExistingPeriod is not null)
+                        {
+                            throw new InvalidOperationException(
+                                $"Historical valuation cutoff not found. " +
+                                $"CompanyId={companyGroup.Key}, " +
+                                $"Period={period.PeriodEndDate}");
+                        }
+
+                        if (valuationDate < publishedDate)
+                        {
+                            throw new InvalidOperationException(
+                                $"Invalid historical valuation date. " +
+                                $"CompanyId={companyGroup.Key}, " +
+                                $"Period={period.PeriodEndDate}");
+                        }
+
+                        var report = period.Revisions
+                            .Where(r =>
                                 DateOnly.FromDateTime(
-                                    period.FirstPublishedAt))
-                            {
-                                throw new InvalidOperationException(
-                                    $"Invalid publication chronology: " +
-                                    $"CompanyId={companyGroup.Key}, " +
-                                    $"Period={period.PeriodEndDate}");
-                            }
+                                    r.PublishDateTime!.Value) <= valuationDate &&
+                                (!nextPublicationAt.HasValue ||
+                                 r.PublishDateTime!.Value < nextPublicationAt.Value))
+                            .OrderByDescending(r => r.PublishDateTime)
+                            .ThenByDescending(r => r.TracingNo)
+                            .FirstOrDefault();
 
-                            var report = period.Revisions
-                                .Where(r =>
-                                    DateOnly.FromDateTime(
-                                        r.PublishDateTime!.Value) <= valuationDate)
-                                .OrderByDescending(r => r.PublishDateTime)
-                                .ThenByDescending(r => r.TracingNo)
-                                .FirstOrDefault();
+                        if (report is null)
+                        {
+                            throw new InvalidOperationException(
+                                $"No valid report revision. " +
+                                $"CompanyId={companyGroup.Key}, " +
+                                $"Period={period.PeriodEndDate}");
+                        }
 
-                            if (report is null)
-                            {
-                                throw new InvalidOperationException(
-                                    $"No valid revision: " +
-                                    $"CompanyId={companyGroup.Key}, " +
-                                    $"Period={period.PeriodEndDate}");
-                            }
+                        var valuation =
+                            await calculatorService.CalculateAsync(
+                                companyGroup.Key,
+                                period.PeriodEndDate,
+                                report.DisclosureId,
+                                valuationDate,
+                                cancellationToken);
 
-                            var existing = await dbContext
-                                .PortfolioValuationSnapshots
-                                .AsNoTracking()
-                                .Where(x =>
-                                    x.CompanyId == report.CompanyId &&
-                                    x.PeriodEndDate == report.PeriodEndDate)
-                                .Select(x => new
-                                {
-                                    x.CurrentDisclosureId,
-                                    x.FrozenAt
-                                })
-                                .FirstOrDefaultAsync(cancellationToken);
-
-                            if (existing?.FrozenAt is not null)
-                            {
-                                if (existing.CurrentDisclosureId !=
-                                    report.DisclosureId)
-                                {
-                                    throw new InvalidOperationException(
-                                        $"Historical revision requires rebuild: " +
-                                        $"CompanyId={report.CompanyId}, " +
-                                        $"Period={report.PeriodEndDate}");
-                                }
-
-                                continue;
-                            }
-
-                            var valuation =
-                                await calculatorService.CalculateAsync(
-                                    report.CompanyId,
-                                    report.PeriodEndDate,
+                        if (latestExistingPeriod is not null)
+                        {
+                            bool inserted =
+                                await snapshotService.InsertHistoricalAsync(
+                                    companyGroup.Key,
+                                    period.PeriodEndDate,
                                     report.DisclosureId,
+                                    valuation,
                                     valuationDate,
                                     cancellationToken);
-                            int validCompanyId = companyId
-                               ?? throw new InvalidOperationException("CompanyId is required for portfolio valuation.");
+
+                            if (inserted)
+                            {
+                                companyProcessed++;
+                            }
+                        }
+                        else
+                        {
                             await snapshotService.UpsertAsync(
-                                validCompanyId,
+                                companyGroup.Key,
                                 period.PeriodEndDate,
                                 report.DisclosureId,
                                 valuation,
@@ -227,7 +261,29 @@ public sealed class PortfolioValuationBackfillService(
                             companyProcessed++;
                         }
                     }
+                    bool needsPerformanceRefresh = companyProcessed > 0;
 
+                    if (!needsPerformanceRefresh)
+                    {
+                        needsPerformanceRefresh =
+                            await dbContext.PortfolioValuationSnapshots
+                                .AsNoTracking()
+                                .Where(v => v.CompanyId == companyGroup.Key)
+                                .AnyAsync(v =>
+                                    !dbContext.PortfolioPerformanceSnapshots
+                                        .Any(p =>
+                                            p.CompanyId == v.CompanyId &&
+                                            p.PeriodEndDate == v.PeriodEndDate),
+                                    cancellationToken);
+                    }
+
+                    if (needsPerformanceRefresh)
+                    {
+                        await calculationChangeService.MarkChangedAsync(
+                            companyGroup.Key,
+                            "PortfolioPerformance",
+                            cancellationToken);
+                    }
                     await transaction.CommitAsync(cancellationToken);
 
                 });
