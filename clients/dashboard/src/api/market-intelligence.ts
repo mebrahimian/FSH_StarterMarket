@@ -1186,6 +1186,8 @@ export type PerformanceQueryParams = {
     pageSize?: number;
     sortBy?: PerformanceSortBy;
     sortDir?: "asc" | "desc";
+    industryId?: string;
+    industryGroupId?: string;
 };
 
 // ==================================================
@@ -1219,7 +1221,18 @@ export function getPerformanceSnapshots(
     if (params.sortDir) {
         query.set("sortDir", params.sortDir);
     }
-
+    if (params.industryId?.trim()) {
+    query.set(
+        "industryId",
+        params.industryId.trim(),
+    );
+}
+    if (params.industryGroupId?.trim()) {
+    query.set(
+        "industryGroupId",
+        params.industryGroupId.trim(),
+    );
+}
     return apiFetch<PerformanceResponse>(
         `/api/v1/marketintelligence/performance/${mode}?${query.toString()}`,
         {
@@ -1243,3 +1256,27 @@ export function getPerformanceHistory(
         },
     );
 }
+// ==================================================
+// Industry Reference
+// ==================================================
+
+export type IndustryGroupReference = {
+    industryGroupId: string;
+    industryGroupName: string;
+};
+
+export type IndustryReference = {
+    industryId: string;
+    industryName: string;
+    groups: IndustryGroupReference[];
+};
+
+export function getIndustries(
+    mode?: PerformanceMode,
+): Promise<IndustryReference[]> {
+    const url = mode
+        ? `/api/v1/marketintelligence/reference/industries?mode=${mode}`
+        : "/api/v1/marketintelligence/reference/industries";
+
+    return apiFetch<IndustryReference[]>(url);
+};

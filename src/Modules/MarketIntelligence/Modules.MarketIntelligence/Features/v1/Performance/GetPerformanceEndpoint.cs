@@ -22,6 +22,8 @@ public static class GetPerformanceEndpoint
                 int? pageSize,
                 string? sortBy,
                 string? sortDir,
+                string? industryGroupId,
+                string? industryId,
                 IMediator mediator,
                 CancellationToken cancellationToken) =>
             {
@@ -38,7 +40,9 @@ public static class GetPerformanceEndpoint
                         PageNumber: pageNumber ?? 1,
                         PageSize: pageSize ?? 20,
                         SortBy: sortBy,
-                        SortDir: sortDir),
+                        SortDir: sortDir,
+                        IndustryGroupId: industryGroupId,
+                        IndustryId: industryId),
                     cancellationToken);
 
                 return Results.Ok(response);

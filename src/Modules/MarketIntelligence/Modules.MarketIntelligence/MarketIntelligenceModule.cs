@@ -158,6 +158,7 @@ namespace FSH.Modules.MarketIntelligence
             builder.Services.AddTransient<TsetmcBackgroundJob>();
             builder.Services.AddTransient<SalesPerformanceSnapshotRebuildJob>();
             builder.Services.AddScoped<CodalCompanyReferenceSyncService>();
+            builder.Services.AddScoped<CompanyReferenceSyncJob>();
             builder.Services.AddScoped<TsetmcPriceReader>();
             builder.Services.AddScoped<PriceHistoryCollectorService>();
             builder.Services.AddScoped<TsetmcShareChangeCollectorService>();
@@ -1348,11 +1349,108 @@ group.MapPost("/codal/capital-increase-backfill-test",
               .CodalOperations
               .Execute);
 
+            group.MapGet("/reference/industries",
+                async (
+                    string? mode,
+                    MarketIntelligenceDbContext dbContext,
+                    CancellationToken cancellationToken) =>
+                {
+                    string sql = mode?.Trim().ToUpperInvariant() switch
+                    {
+                        "PORTFOLIO" => """
+                            SELECT DISTINCT
+                                RTRIM(ind.IndustryId) AS IndustryId,
+                                ind.IndustryName,
+                                RTRIM(grp.IndustryGroupId) AS IndustryGroupId,
+                                grp.IndustryGroupName
+                            FROM marketintelligence.PortfolioPerformanceSnapshots p
+                            INNER JOIN marketintelligence.CompanyIndustries ci
+                                ON ci.CompanyId = p.CompanyId
+                            INNER JOIN dbo.Industries ind
+                                ON ind.IndustryId = ci.IndustryId
+                            LEFT JOIN dbo.IndustryGroups grp
+                                ON grp.IndustryGroupId = ci.IndustryGroupId
+                                AND grp.IndustryId = ci.IndustryId
+                            WHERE p.PeriodEndDate >= '1399/01/01'
+                            """,
+
+                        "SALES" => """
+                            SELECT DISTINCT
+                                RTRIM(ind.IndustryId) AS IndustryId,
+                                ind.IndustryName,
+                                RTRIM(grp.IndustryGroupId) AS IndustryGroupId,
+                                grp.IndustryGroupName
+                            FROM marketintelligence.SalesPerformanceSnapshots s
+                            INNER JOIN marketintelligence.CompanyIndustries ci
+                                ON ci.CompanyId = s.CompanyId
+                            INNER JOIN dbo.Industries ind
+                                ON ind.IndustryId = ci.IndustryId
+                            LEFT JOIN dbo.IndustryGroups grp
+                                ON grp.IndustryGroupId = ci.IndustryGroupId
+                                AND grp.IndustryId = ci.IndustryId
+                            WHERE s.PeriodEndDate >= '1399/01/01'
+                            """,
+
+                        _ => """
+                            SELECT
+                                RTRIM(ind.IndustryId) AS IndustryId,
+                                ind.IndustryName,
+                                RTRIM(grp.IndustryGroupId) AS IndustryGroupId,
+                                grp.IndustryGroupName
+                            FROM dbo.Industries ind
+                            LEFT JOIN dbo.IndustryGroups grp
+                                ON grp.IndustryId = ind.IndustryId
+                            """
+                    };
+                       
+                var rows = await dbContext.Database
+                         .SqlQueryRaw<IndustryReferenceRow>(sql)
+                         .ToListAsync(cancellationToken);
+                       
+                var result = rows
+                    .GroupBy(x => new
+                    {
+                        x.IndustryId,
+                        x.IndustryName
+                    })
+                    .OrderBy(x => x.Key.IndustryName)
+                    .Select(x => new
+                    {
+                        x.Key.IndustryId,
+                        x.Key.IndustryName,
+                        Groups = x
+                        .Where(g => g.IndustryGroupId != null)
+                        .OrderBy(g => g.IndustryGroupName)
+                        .Select(g => new
+                        {
+                            g.IndustryGroupId,
+                            g.IndustryGroupName
+                        })
+                        .ToList()
+                    })
+                    .ToList();
+        return Results.Ok(result);
+    })
+    .WithName("GetMarketIntelligenceIndustries")
+    .WithSummary("Gets industries and industry groups")
+    .RequirePermission(
+        MarketIntelligencePermissions.Disclosures.View);
+
             var jobManager = endpoints.ServiceProvider
                                       .GetService<IRecurringJobManager>();
             
             if (jobManager is not null)
-            {                
+            {
+                jobManager.AddOrUpdate(
+                    "market-intelligence-company-reference-sync",                    
+                    Job.FromExpression<CompanyReferenceSyncJob>(
+                        job => job.RunAsync(
+                            CancellationToken.None)),
+                    "0 7 * * *",
+                    new RecurringJobOptions
+                    {
+                        TimeZone = TimeZoneInfo.FindSystemTimeZoneById(
+                            "Iran Standard Time"),});
                 jobManager.AddOrUpdate(
                     "market-intelligence-codal-incremental",
                     Job.FromExpression<CodalBackgroundJob>(
@@ -1436,6 +1534,17 @@ group.MapPost("/codal/capital-increase-backfill-test",
 
             }
 
+
+        }
+        public sealed class IndustryReferenceRow
+        {
+            public string IndustryId { get; set; } = string.Empty;
+
+            public string IndustryName { get; set; } = string.Empty;
+
+            public string? IndustryGroupId { get; set; }
+
+            public string? IndustryGroupName { get; set; }
         }
         public sealed record CompanyProfileLookupItem(
             int CompanyId,

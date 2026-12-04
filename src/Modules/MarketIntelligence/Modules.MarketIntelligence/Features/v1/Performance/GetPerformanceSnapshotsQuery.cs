@@ -10,5 +10,7 @@ public sealed record GetPerformanceSnapshotsQuery(
     int PageNumber = 1,
     int PageSize = 20,
     string? SortBy = null,
-    string? SortDir = null)
+    string? SortDir = null,
+    string? IndustryGroupId = null,
+    string? IndustryId = null)
     : IQuery<PagedResponse<PerformanceCompanyItemDto>>;

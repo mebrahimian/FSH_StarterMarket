@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 
 import {
     getPerformanceSnapshots,
+    getIndustries,
+    type IndustryReference,
     type PerformanceMode,
     type PerformanceResponse,
     type PerformanceSortBy,
@@ -16,6 +18,8 @@ type PerformanceDashboardProps = {
 
 type QueryState = {
     search: string;
+    industryId: string;
+    industryGroupId: string;
     pageNumber: number;
     pageSize: number;
     sortBy: PerformanceSortBy;
@@ -61,15 +65,57 @@ function PerformanceDashboardContent({
         : t("items.salesPerformance");
 
     const [searchInput, setSearchInput] = useState("");
-
-    const [query, setQuery] = useState<QueryState>({
-        search: "",
-        pageNumber: 1,
-        pageSize: 20,
-        sortBy: "MONTHLYYOY",
-        sortDir: "desc",
-        revision: 0,
+    
+    const [query, setQuery] = useState<QueryState>({        
+        search: "",        
+        industryId: "",        
+        industryGroupId: "",        
+        pageNumber: 1,        
+        pageSize: 20,        
+        sortBy: "MONTHLYYOY",        
+        sortDir: "desc",        
+        revision: 0,    
     });
+
+const [industries, setIndustries] =
+    useState<IndustryReference[]>([]);
+
+const [industriesLoading, setIndustriesLoading] =
+    useState(true);
+
+const [industriesError, setIndustriesError] =
+    useState(false);
+
+useEffect(() => {
+    let cancelled = false;
+
+    getIndustries()
+        .then((response) => {
+            if (!cancelled) {
+                setIndustries(response);
+            }
+        })
+        .catch(() => {
+            if (!cancelled) {
+                setIndustriesError(true);
+            }
+        })
+        .finally(() => {
+            if (!cancelled) {
+                setIndustriesLoading(false);
+            }
+        });
+
+    return () => {
+        cancelled = true;
+    };
+}, []);
+
+const industryGroups =
+    industries.find(
+        (item) => item.industryId === query.industryId,
+    )?.groups ?? [];
+
 
     const [result, setResult] =
         useState<LoadResult | null>(null);
@@ -82,12 +128,14 @@ function PerformanceDashboardContent({
         let cancelled = false;
 
         getPerformanceSnapshots(mode, {
-            search: query.search,
-            pageNumber: query.pageNumber,
-            pageSize: query.pageSize,
-            sortBy: query.sortBy,
-            sortDir: query.sortDir,
-        })
+    search: query.search,
+    industryId: query.industryId,
+    industryGroupId: query.industryGroupId,
+    pageNumber: query.pageNumber,
+    pageSize: query.pageSize,
+    sortBy: query.sortBy,
+    sortDir: query.sortDir,
+})
             .then((response) => {
                 if (!cancelled) {
                     setResult({
@@ -385,7 +433,75 @@ function PerformanceDashboardContent({
                             </button>
                         )}
                     </form>
+                    <div className="flex min-w-0 flex-col items-center gap-2 sm:flex-row">
+                         <select
+                             value={query.industryId}
+                             disabled={industriesLoading || industriesError}
+                             aria-label={tr("صنعت", "Industry")}
+                             onChange={(event) =>
+                                 setQuery((previous) => ({
+                                     ...previous,
+                                     industryId: event.target.value,
+                                     industryGroupId: "",
+                                     pageNumber: 1,
+                                 }))
+                             }
+                             className="h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm sm:w-44"
+                         >
+                             <option value="">
+                                 {tr("همه صنایع", "All industries")}
+                             </option>
 
+                             {industries.map((industry) => (
+                                 <option
+                                     key={industry.industryId}
+                                     value={industry.industryId}
+                                 >
+                                     {industry.industryName}
+                                 </option>
+                             ))}
+                         </select>
+
+                         <select
+                             value={query.industryGroupId}
+                             disabled={
+                                 industriesLoading ||
+                                 industriesError ||
+                                 industryGroups.length === 0
+                             }
+                             aria-label={tr("زیرگروه صنعت", "Industry group")}
+                             onChange={(event) =>
+                                 setQuery((previous) => ({
+                                     ...previous,
+                                     industryGroupId: event.target.value,
+                                     pageNumber: 1,
+                                 }))
+                             }
+                             className="h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm disabled:opacity-50 sm:w-44"
+                         >
+                             <option value="">
+                                 {tr("همه زیرگروه‌ها", "All groups")}
+                             </option>
+
+                             {industryGroups.map((group) => (
+                                 <option
+                                     key={group.industryGroupId}
+                                     value={group.industryGroupId}
+                                 >
+                                     {group.industryGroupName}
+                                 </option>
+                             ))}
+                         </select>
+
+                         {industriesError && (
+                             <span className="text-xs text-rose-600">
+                                 {tr(
+                                     "خطا در دریافت صنایع",
+                                     "Failed to load industries",
+                                 )}
+                             </span>
+                         )}
+                    </div>
                     <div className="flex items-center gap-2">
                         <span className="text-sm text-muted-foreground">
                             {tr("تعداد نمایش", "Page size")}

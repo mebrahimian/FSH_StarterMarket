@@ -86,7 +86,12 @@ public sealed record PerformanceCompanyItemDto
 
     public string? CompanyName { get; init; }
 
+    public string? IndustryId { get; init; }
+
+    public string? IndustryGroupId { get; init; }
+
     public bool IsLocked { get; init; }
+
     public bool HasLatestAccess { get; init; }
 
     public PerformanceSnapshotDto? Snapshot { get; init; }

@@ -6,6 +6,7 @@ using FSH.Modules.MarketIntelligence.Services.Subscriptions;
 using Mediator;
 using Microsoft.EntityFrameworkCore;
 using static FSH.Framework.BuildingBlocks.Shared.Globalization.PersianTextNormalizer;
+using FSH.Modules.MarketIntelligence.Domain;
 
 namespace FSH.Modules.MarketIntelligence.Features.v1.Performance;
 
@@ -64,7 +65,60 @@ public sealed class GetPerformanceSnapshotsQueryHandler(
             .ToDictionaryAsync(
                 x => x.CompanyId,
                 cancellationToken);
+        var industries = await dbContext
+    .Set<CompanyIndustry>()
+    .AsNoTracking()
+    .Select(x => new
+    {
+        x.CompanyId,
+        x.IndustryId,
+        x.IndustryGroupId
+    })
+    .ToDictionaryAsync(
+        x => x.CompanyId,
+        cancellationToken);
+        string? industryId =
+    string.IsNullOrWhiteSpace(query.IndustryId)
+        ? null
+        : query.IndustryId.Trim();
 
+        bool MatchesIndustry(int companyId)
+        {
+            if (industryId is null)
+            {
+                return true;
+            }
+
+            return industries.TryGetValue(
+                       companyId,
+                       out var industry)
+                   &&
+                   string.Equals(
+                       industry.IndustryId?.Trim(),
+                       industryId,
+                       StringComparison.Ordinal);
+        }
+        string? industryGroupId =
+            string.IsNullOrWhiteSpace(query.IndustryGroupId)
+                ? null
+                : query.IndustryGroupId.Trim();
+
+        bool MatchesIndustryGroup(int companyId)
+        {
+            if (industryGroupId is null)
+            {
+                return true;
+            }
+
+            return industries.TryGetValue(
+                       companyId,
+                       out var industry)
+                   &&
+                   string.Equals(
+                       industry.IndustryGroupId?.Trim(),
+                       industryGroupId,
+                       StringComparison.Ordinal);
+        }
         string? search = string.IsNullOrWhiteSpace(query.Search)
             ? null
             : NormalizeForMatch(query.Search);
@@ -124,6 +178,8 @@ public sealed class GetPerformanceSnapshotsQueryHandler(
                     "1399/01/01") >= 0)
             .GroupBy(x => x.CompanyId)
             .Where(x => MatchesSearch(x.Key))
+            .Where(x => MatchesIndustry(x.Key))
+            .Where(x => MatchesIndustryGroup(x.Key))
             .ToList();
 
         Guid[] selectedIds = groups
@@ -189,11 +245,19 @@ public sealed class GetPerformanceSnapshotsQueryHandler(
                     companyId,
                     out var snapshot);
 
+                industries.TryGetValue(
+                    companyId,
+                    out var industry);
+
                 return new PerformanceCompanyItemDto
                 {
                     CompanyId = companyId,
                     Symbol = company?.Symbol,
                     CompanyName = company?.CompanyName,
+
+                    IndustryId = industry?.IndustryId?.Trim(),
+                    IndustryGroupId = industry?.IndustryGroupId?.Trim(),
+
                     IsLocked = isLocked,
                     HasLatestAccess = hasLatestAccess,
                     Snapshot = isLocked ? null : snapshot
