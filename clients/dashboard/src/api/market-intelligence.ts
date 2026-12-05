@@ -675,6 +675,25 @@ export function updateCodalIncrementalSchedule(
         },
     );
 }
+
+export type CompanySalesPerformanceRebuildResponse = {
+    companyId: number;
+    totalPeriods: number;
+    rebuilt: number;
+    skipped: number;
+};
+
+export function rebuildCompanySalesPerformanceSnapshots(
+    companyId: number,
+): Promise<CompanySalesPerformanceRebuildResponse> {
+    return apiFetch<CompanySalesPerformanceRebuildResponse>(
+        `/api/v1/marketintelligence/insights/sales-performance/rebuild/${companyId}`,
+        {
+            method: "POST",
+            timeoutMs: 300_000,
+        },
+    );
+}
 export function rebuildMissingSalesPerformanceSnapshots():
     Promise<CodalOperationResponse> {
     return apiFetch<CodalOperationResponse>(

@@ -64,6 +64,8 @@
       "title": "Analytics Maintenance",
       "description": "Calculate and create missing monthly sales performance snapshots.",
       "rebuildMissing": "Rebuild Missing Insights",
+      "rebuildCompany": "rebuild Sales Company",
+      "rebuildingCompany": "rebuilding Sales Company",
       "queuing": "Queuing...",
       "queued": "Rebuild was queued. JobId: {{jobId}}",
       "queueError": "Failed to start the analytics rebuild.",

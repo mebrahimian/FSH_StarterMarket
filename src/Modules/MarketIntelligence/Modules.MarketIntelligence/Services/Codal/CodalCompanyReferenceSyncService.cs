@@ -216,7 +216,6 @@ public sealed class CodalCompanyReferenceSyncService(
                 ON I.IndustryId = C.IndustryId
             WHERE
                 M.IsListed = 1
-                AND LTRIM(RTRIM(C.Symbol)) <> N'و دانا'
         )
         UPDATE CI
         SET
@@ -258,7 +257,6 @@ public sealed class CodalCompanyReferenceSyncService(
                     ON I.IndustryId = C.IndustryId
                 WHERE
                     M.IsListed = 1
-                    AND LTRIM(RTRIM(C.Symbol)) <> N'و دانا'
             )
             INSERT INTO marketintelligence.CompanyIndustries
             (

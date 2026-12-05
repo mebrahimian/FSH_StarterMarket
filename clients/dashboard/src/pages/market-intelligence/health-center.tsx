@@ -30,6 +30,7 @@ import {
     queueCodalSymbolBackfill,
     getCodalIncrementalSchedule,
     rebuildMissingSalesPerformanceSnapshots,
+    rebuildCompanySalesPerformanceSnapshots,
     getSalesPerformanceRebuildStatus,
     updateCodalIncrementalSchedule,
     queueCodalInsightSymbolBackfill,
@@ -138,7 +139,7 @@ export function MarketHealthCenterPage() {
     
     
     const salesInsightRebuildMutation = useMutation({mutationFn: rebuildMissingSalesPerformanceSnapshots, });
-
+    const companySalesRebuildMutation = useMutation({mutationFn: rebuildCompanySalesPerformanceSnapshots, });
     const salesPerformanceRebuildStatusQuery = useQuery({
         queryKey: [
             "market-intelligence",
@@ -450,7 +451,18 @@ export function MarketHealthCenterPage() {
 const selectedBackfillCompany = companyProfiles.find(
     (profile) => profile.instrumentId === backfillInstrumentId
 );
+const handleRunCompanySalesRebuild = () => {
+    if (
+        !selectedBackfillCompany ||
+        companySalesRebuildMutation.isPending
+    ) {
+        return;
+    }
 
+    companySalesRebuildMutation.mutate(
+        selectedBackfillCompany.companyId,
+    );
+};
 const canRebuildHoldingHistory =
     selectedBackfillCompany?.monthlyReportingType === 2;
 
@@ -1418,7 +1430,6 @@ const rule0Issues: DataQualityIssue[] =
                             tone="muted"
                             size="md"
                         />
-
                         <div>
                             <h2 className="text-sm font-semibold text-[var(--color-foreground)]">
                                 {tMarket(
@@ -1433,47 +1444,75 @@ const rule0Issues: DataQualityIssue[] =
                             </p>
                         </div>
                     </div>
-
                     <div className="flex flex-col items-start gap-2 sm:items-end">
-                        <Button
-                            type="button"
-                            variant="outline"
-                            className="gap-2"
-                            disabled={salesInsightRebuildMutation.isPending}
-                            onClick={() =>
-                                salesInsightRebuildMutation.mutate()
-                            }
-                        >
-                            <RefreshCw
-                                className={cn(
-                                    "size-3.5",
-                                    salesInsightRebuildMutation.isPending &&
-                                    "animate-spin",
-                                )}
-                            />
+                        <div className="flex flex-wrap items-center gap-2">                        
+                           <Button type="button"                           
+                                   variant="outline"                           
+                                   className="gap-2"                           
+                                   disabled={                           
+                                       salesInsightRebuildMutation.isPending ||                                       
+                                       companySalesRebuildMutation.isPending                                       
+                                    }
+                                   onClick={() => salesInsightRebuildMutation.mutate()}
+                           >                           
+                           <RefreshCw  className={cn("size-3.5",                           
+                                          salesInsightRebuildMutation.isPending &&                                          
+                                          "animate-spin",)}
+                                          
+                           />                           
+                           {salesInsightRebuildMutation.isPending                           
+                              ? tMarket("healthCenter.analyticsMaintenance.queuing", )                              
+                              : tMarket("healthCenter.analyticsMaintenance.rebuildMissing",)}
+                              
+                           </Button>                           
+                           <Button type="button"                           
+                                   variant="outline"                                   
+                                   className="gap-2"                                   
+                                   disabled={                                   
+                                      !selectedBackfillCompany ||                                      
+                                      companySalesRebuildMutation.isPending ||                                      
+                                      salesInsightRebuildMutation.isPending                                      
+                                            }
+                                   onClick={handleRunCompanySalesRebuild}                                   
+                           >                           
+                                   <RefreshCw  className={cn("size-3.5",                           
+                                               companySalesRebuildMutation.isPending &&                                       
+                                               "animate-spin",)}                                       
+                                   />                           
+                                   {companySalesRebuildMutation.isPending                           
+                                       ? tMarket("healthCenter.analyticsMaintenance.rebuildingCompany",)
+                                       : tMarket("healthCenter.analyticsMaintenance.rebuildCompany", )}
 
-                            {salesInsightRebuildMutation.isPending
-                                ? tMarket(
-                                    "healthCenter.analyticsMaintenance.queuing",
-                                )
-                                : tMarket(
-                                    "healthCenter.analyticsMaintenance.rebuildMissing",
-                                )}
-                        </Button>
+                                   {selectedBackfillCompany &&                           
+                                   ` (${selectedBackfillCompany.symbol})`}
+                           </Button>
+                        </div>
 
-                        {salesInsightRebuildMutation.isSuccess && (
-                            <p className="text-xs text-[var(--color-success)]">
-                                {tMarket(
-                                    "healthCenter.analyticsMaintenance.queued",
-                                    {
-                                        jobId:
-                                            salesInsightRebuildMutation.data
-                                                .jobId,
-                                    },
-                                )}
-                            </p>
+                        {companySalesRebuildMutation.isSuccess && (
+                        <p className="text-xs text-[var(--color-success)]">
+                          {tMarket("healthCenter.analyticsMaintenance.companyRebuilt",
+                                     {
+                                       companyId: companySalesRebuildMutation.data.companyId,
+                                       total: companySalesRebuildMutation.data.totalPeriods,
+                                       rebuilt: companySalesRebuildMutation.data.rebuilt,
+                                       skipped: companySalesRebuildMutation.data.skipped,
+                                     },
+                                  )                                  
+                          }                          
+                        </p>)}                        
+                        {companySalesRebuildMutation.isError && (                        
+                        <p className="text-xs text-[var(--color-destructive)]">                        
+                          {tMarket("healthCenter.analyticsMaintenance.companyRebuildError", )}
+                        </p>
                         )}
-
+                        
+                        {salesInsightRebuildMutation.isSuccess && (                        
+                           <p className="text-xs text-[var(--color-success)]">                           
+                              {tMarket("healthCenter.analyticsMaintenance.queued",                              
+                              { jobId:salesInsightRebuildMutation.data.jobId, },
+                              )}
+                           </p>
+                        )}
                         {salesInsightRebuildMutation.isError && (
                             <p className="text-xs text-[var(--color-destructive)]">
                                 {tMarket(
@@ -1520,7 +1559,7 @@ const rule0Issues: DataQualityIssue[] =
                                 </p>
                             </div>
                         )}
-                    </div>
+                    </div>                    
                 </div>
             </section>
             {isScheduleOpen && codalSchedule && (

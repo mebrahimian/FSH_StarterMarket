@@ -15,7 +15,18 @@ public static class PersianTextNormalizer
 
     public static string NormalizeForMatch(string value)
     {
-        return Normalize(value)
+
+        value = Normalize(value);
+
+        // Codal publisher symbol disambiguation:
+        // و دانا (سرمایه گذاری بیمه دانا)
+        // must not match ودانا (سرمایه گذاری دانایان).
+        if (string.Equals(value, "و دانا", StringComparison.Ordinal))
+        {
+            value = "وبیمه دانا";
+        }
+
+        return value
             .Replace('أ', 'ا').Replace('إ', 'ا')
             .Replace('۰', '0').Replace('۱', '1').Replace('۲', '2')
             .Replace('۳', '3').Replace('۴', '4').Replace('۵', '5')
