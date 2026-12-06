@@ -43,7 +43,58 @@ public sealed class CalculationWorkClaimService(
                           RetryAfterUtc IS NULL
                           OR RetryAfterUtc <= SYSUTCDATETIME()
                       )
-                    ORDER BY UpdatedAtUtc, Id
+                    ORDER BY
+                CASE
+                WHEN UpdatedAtUtc <= DATEADD(MINUTE, -10, SYSUTCDATETIME())
+                THEN 0
+                ELSE 1
+                END,
+                CASE
+                WHEN UpdatedAtUtc <= DATEADD(MINUTE, -10, SYSUTCDATETIME())
+                THEN UpdatedAtUtc
+                ELSE NULL
+                END,
+                CASE
+                WHEN TaskType = N'PortfolioValuation'
+                THEN
+                (
+                SELECT MIN(w.UpdatedAtUtc)
+                FROM marketintelligence.CalculationWorkItems w
+                WHERE w.TaskType = N'PortfolioValuation'
+                AND w.ChangeVersion > w.CompletedVersion
+                AND (
+                  w.LeaseUntilUtc IS NULL
+                  OR w.LeaseUntilUtc <= SYSUTCDATETIME()
+                )
+                AND (
+                  w.RetryAfterUtc IS NULL
+                  OR w.RetryAfterUtc <= SYSUTCDATETIME()
+                )
+                )
+                ELSE UpdatedAtUtc
+                END,
+                CASE
+                WHEN TaskType = N'PortfolioValuation'
+                THEN COALESCE(
+                (
+                SELECT TOP (1)
+                    s.CurrentPriceToPortfolioValuePercent
+                FROM marketintelligence.PortfolioValuationSnapshots s
+                WHERE s.CompanyId = CalculationWorkItems.CompanyId
+                  AND s.FrozenAt IS NULL
+                ORDER BY s.PeriodEndDate DESC
+                ),
+                999999999999.0
+                )
+                ELSE NULL
+                END,
+                CASE
+                WHEN TaskType = N'PortfolioValuation'
+                THEN CompanyId
+                ELSE NULL
+                END,
+                UpdatedAtUtc,
+                Id
                 )
                 UPDATE Candidate
                 SET ClaimedVersion = ChangeVersion,

@@ -6,6 +6,8 @@ public sealed record PerformanceSnapshotDto
 
     public string PeriodEndDate { get; init; } = string.Empty;
 
+    public string? FiscalYearEndDate { get; init; }
+
     // Current month
 
     public decimal? CurrentValue { get; init; }

@@ -21,7 +21,7 @@ public sealed class CalculationChangeService(
                 UPDATE marketintelligence.CalculationWorkItems
                     WITH (UPDLOCK, HOLDLOCK)
                 SET ChangeVersion = ChangeVersion + 1,
-                    UpdatedAtUtc = SYSDATETIMEOFFSET()
+                    UpdatedAtUtc = SWITCHOFFSET(SYSDATETIMEOFFSET(), '+00:00')
                 WHERE CompanyId = {companyId}
                   AND TaskType = {taskType};
 
@@ -43,7 +43,7 @@ public sealed class CalculationChangeService(
                         1,
                         0,
                         0,
-                        SYSDATETIMEOFFSET()
+                        SWITCHOFFSET(SYSDATETIMEOFFSET(), '+00:00')
                     );
                 END
                 """,

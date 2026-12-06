@@ -1,4 +1,6 @@
-﻿using FSH.Modules.MarketIntelligence.Contracts.v1.PortfolioViewer;
+﻿using FSH.Modules.MarketIntelligence.Services.Calculations;
+using FSH.Modules.MarketIntelligence.Domain.Enums;
+using FSH.Modules.MarketIntelligence.Contracts.v1.PortfolioViewer;
 using FSH.Modules.MarketIntelligence.Data;
 using FSH.Modules.MarketIntelligence.Services.MarketData;
 using Mediator;
@@ -10,7 +12,9 @@ namespace Modules.MarketIntelligence.Features.v1.PortfolioViewer;
 
 public sealed class GetPortfolioByDisclosureIdQueryHandler(
     MarketIntelligenceDbContext dbContext,
-    IMarketPriceProvider marketPriceProvider,
+    DailyPriceMarketPriceProvider marketPriceProvider,
+    PortfolioValuationSnapshotService snapshotService,
+    CalculationChangeService calculationChangeService,
     ILogger<GetPortfolioByDisclosureIdQueryHandler> logger) : IQueryHandler<
         GetPortfolioByDisclosureIdQuery,
         PortfolioReportDto?>
@@ -100,6 +104,7 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
                     position.DisclosureId,
                     position.PeriodEndDate,
                     position.PublishDateTime,
+                     position.TracingNo,
                     position.SourceType,
                     position.AuditStatus,
                  })
@@ -107,9 +112,21 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
                .ToListAsync(cancellationToken)
                .ConfigureAwait(false);
 
+        DateOnly evaluationDate = DateOnly.FromDateTime(
+            TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
+                DateTimeOffset.UtcNow,
+                "Iran Standard Time").DateTime);
+
         var latestReport = navigationReports
+            .Where(report =>
+                report.SourceType ==
+                PortfolioSourceType.MonthlyActivity &&
+                report.PublishDateTime.HasValue &&
+                DateOnly.FromDateTime(
+                    report.PublishDateTime.Value) <= evaluationDate)
             .OrderByDescending(report => report.PeriodEndDate, StringComparer.Ordinal)
             .ThenByDescending(report => report.PublishDateTime)
+            .ThenByDescending(report => report.TracingNo)
             .FirstOrDefault();
 
         if (query.OpenLatestForCompany &&
@@ -124,10 +141,46 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
         bool isLatestPortfolio = latestReport is not null &&
                                  latestReport.DisclosureId == query.DisclosureId; 
 
+        var strategy = dbContext.Database.CreateExecutionStrategy();
+
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var transaction = isLatestPortfolio
+                ? await dbContext.Database.BeginTransactionAsync(
+                    cancellationToken)
+                : null;
+
+            if (isLatestPortfolio)
+            {
+                dbContext.ChangeTracker.Clear();
+
+                await CalculationCompanyLock.AcquireAsync(
+                    dbContext,
+                    parentCompanyId,
+                    "PortfolioValuation",
+                    cancellationToken);
+
+                positions = await dbContext.InvestmentPortfolioPositions
+                    .AsNoTracking()
+                    .Where(p =>
+                        p.DisclosureId == query.DisclosureId &&
+                        p.ParentCompanyId == parentCompanyId &&
+                        p.PeriodEndDate == periodEndDate &&
+                        p.SourceType == PortfolioSourceType.MonthlyActivity)
+                    .OrderBy(p => p.RowSequence)
+                    .ToListAsync(cancellationToken);
+
+                if (positions.Count == 0)
+                {
+                    return (PortfolioReportDto?)null;
+                }
+            }
+
         decimal? registeredCapital =
         await dbContext.InvestmentPortfolioReportMetadata
             .Where(x =>
                    x.DisclosureId == query.DisclosureId &&
+                   (!isLatestPortfolio || x.SourceType == PortfolioSourceType.MonthlyActivity) &&
                    x.RegisteredCapital.HasValue)
             .Select(x => x.RegisteredCapital)
             .FirstOrDefaultAsync(cancellationToken);
@@ -208,8 +261,9 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
         {
             currentPrices =
                 await marketPriceProvider
-                    .GetLatestPricesAsync(
+                    .GetPricesAsOfAsync(
                         priceCompanyIds,
+                        evaluationDate,
                         cancellationToken)
                     .ConfigureAwait(false);
         }
@@ -342,24 +396,86 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
                 .Select(position =>
                     position.EndingCost)
                 .Sum();
-        decimal? currentListedValue = isLatestPortfolio
-                 ? rows.Where(row => row.IsListed &&
-                                     row.CurrentValue.HasValue)
-                       .Sum(row => row.CurrentValue)
-                 : null;
+        PortfolioValuationAggregate? aggregate = isLatestPortfolio
+            ? PortfolioValuationAggregator.Calculate(
+                parentCompanyId,
+                positions,
+                registeredCapital,
+                currentPrices)
+            : null;
 
-        decimal? currentPortfolioValue = isLatestPortfolio
-                  ? (currentListedValue ?? 0m) + (unlistedReportedValue ?? 0m)
-                  : null;
-        const decimal parentNominalValue = 1000m;
+        decimal? currentListedValue = aggregate?.ListedValue;
+        decimal? currentPortfolioValue = aggregate?.PortfolioValue;
+        decimal? currentPortfolioValuePerShare = aggregate?.ValuePerShare;
 
-        decimal? currentPortfolioValuePerShare =
-            currentPortfolioValue.HasValue &&
-            registeredCapital.HasValue &&
-            registeredCapital.Value > 0m
-                ? Math.Round((currentPortfolioValue.Value / registeredCapital.Value)
-                                       * parentNominalValue, 0)
-                : null;
+        currentSharePrice = aggregate?.SharePrice;
+        currentSharePriceTradeDate = aggregate?.PriceTradeDate;
+
+        if (aggregate is not null &&
+            transaction is not null)
+        {
+            DateTime tomorrow = evaluationDate
+                .AddDays(1)
+                .ToDateTime(TimeOnly.MinValue);
+
+            Guid? latestMonthlyDisclosureId =
+                await dbContext.InvestmentPortfolioPositions
+                    .AsNoTracking()
+                    .Where(p =>
+                        p.ParentCompanyId == parentCompanyId &&
+                        p.SourceType == PortfolioSourceType.MonthlyActivity &&
+                        p.PublishDateTime.HasValue &&
+                        p.PublishDateTime.Value < tomorrow)
+                    .OrderByDescending(p => p.PeriodEndDate)
+                    .ThenByDescending(p => p.PublishDateTime)
+                    .ThenByDescending(p => p.TracingNo)
+                    .Select(p => (Guid?)p.DisclosureId)
+                    .FirstOrDefaultAsync(cancellationToken);
+
+            var active = await dbContext.PortfolioValuationSnapshots
+                .AsNoTracking()
+                .Where(s => s.CompanyId == parentCompanyId)
+                .OrderByDescending(s => s.PeriodEndDate)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (active is not null &&
+                active.FrozenAt == null &&
+                active.PeriodEndDate == periodEndDate &&
+                active.CurrentDisclosureId == query.DisclosureId &&
+                latestMonthlyDisclosureId == query.DisclosureId &&
+                active.CurrentValuationAsOfDate <= evaluationDate)
+            {
+                bool changed =
+                    active.CurrentRegisteredCapital != aggregate.RegisteredCapital ||
+                    active.CurrentListedValue != Math.Round(aggregate.ListedValue, 6) ||
+                    active.CurrentUnlistedValue != Math.Round(aggregate.UnlistedValue, 6) ||
+                    active.CurrentPortfolioValue != Math.Round(aggregate.PortfolioValue, 6) ||
+                    active.CurrentValuePerShare != aggregate.ValuePerShare ||
+                    active.CurrentSharePrice != aggregate.SharePrice ||
+                    active.CurrentPriceTradeDate != aggregate.PriceTradeDate ||
+                    active.CurrentPriceToPortfolioValuePercent != aggregate.PriceToPortfolioValuePercent ||
+                    active.CurrentListedPositionCount != aggregate.ListedPositionCount ||
+                    active.CurrentPricedPositionCount != aggregate.PricedPositionCount;
+
+                await snapshotService.UpsertAsync(
+                    companyId: parentCompanyId,
+                    periodEndDate: periodEndDate,
+                    disclosureId: query.DisclosureId,
+                    valuation: aggregate,
+                    valuationAsOfDate: evaluationDate,
+                    cancellationToken: cancellationToken);
+
+                if (changed)
+                {
+                    await calculationChangeService.MarkChangedAsync(
+                        parentCompanyId,
+                        "PortfolioPerformance",
+                        cancellationToken);
+                }
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+        }
 
         logger.LogInformation("Portfolio handler returning response");
         return new PortfolioReportDto(
@@ -385,5 +501,6 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
             CurrentSharePrice = currentSharePrice,
             CurrentSharePriceTradeDate = currentSharePriceTradeDate,
         };
+        });
     }
 }

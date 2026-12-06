@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PerformanceHistory } from "./performance-history";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -65,6 +66,12 @@ function PerformanceDashboardContent({
         : t("items.salesPerformance");
 
     const [searchInput, setSearchInput] = useState("");
+
+    const [historyCompany, setHistoryCompany] =
+        useState<{
+            companyId: number;
+            symbol: string | null;
+        } | null>(null);
     
     const [query, setQuery] = useState<QueryState>({        
         search: "",        
@@ -186,7 +193,7 @@ const industryGroups =
         }
 
         return new Intl.NumberFormat(locale, {
-            maximumFractionDigits: 2,
+            maximumFractionDigits: isPortfolio ? 0 : 2,
         }).format(value);
     }
 
@@ -230,7 +237,7 @@ const industryGroups =
                 dir="ltr"
                 className={`whitespace-nowrap font-medium tabular-nums ${color}`}
             >
-                {Math.round(Math.abs(value))}%
+                {value > 0 ? "+" : ""}{Math.round(value)}%
             </span>
         );
     }
@@ -239,12 +246,40 @@ const industryGroups =
     // Search, sort and pagination
     // =============================================
 
+    useEffect(() => {
+        const search = searchInput.trim();
+
+        if (search === query.search) {
+            return;
+        }
+
+        const timer = window.setTimeout(() => {
+            setQuery((previous) =>
+                previous.search === search
+                    ? previous
+                    : {
+                        ...previous,
+                        search,
+                        pageNumber: 1,
+                    },
+            );
+        }, 500);
+
+        return () => window.clearTimeout(timer);
+    }, [searchInput, query.search]);
+
     function applySearch() {
-        setQuery((previous) => ({
-            ...previous,
-            search: searchInput.trim(),
-            pageNumber: 1,
-        }));
+        const search = searchInput.trim();
+
+        setQuery((previous) =>
+            previous.search === search
+                ? previous
+                : {
+                    ...previous,
+                    search,
+                    pageNumber: 1,
+                },
+        );
     }
 
     function clearSearch() {
@@ -416,12 +451,7 @@ const industryGroups =
                             className="h-10 min-w-40 flex-1 rounded-md border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
                         />
 
-                        <button
-                            type="submit"
-                            className="h-10 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:opacity-90"
-                        >
-                            {tr("جستجو", "Search")}
-                        </button>
+                        
 
                         {(searchInput || query.search) && (
                             <button
@@ -705,7 +735,26 @@ const industryGroups =
                                                 </td>
 
                                                 <td className="whitespace-nowrap px-4 py-4 text-center font-bold">
-                                                    {item.symbol || "—"}
+                                                    {item.isLocked ? (
+    item.symbol || "—"
+) : (
+    <button
+        type="button"
+        onClick={() =>
+            setHistoryCompany({
+                companyId: item.companyId,
+                symbol: item.symbol,
+            })
+        }
+        className="text-primary hover:underline"
+        title={tr(
+            "مشاهده تاریخچه ماهانه",
+            "View monthly history",
+        )}
+    >
+        {item.symbol || "—"}
+    </button>
+)}
                                                 </td>
 
                                                 <td className="min-w-44 px-4 py-4">
@@ -883,7 +932,17 @@ const industryGroups =
                 </div>
             )}
 
-            {/* Metric explanation */}
+            {historyCompany && (
+    <PerformanceHistory
+        key={`${mode}-${historyCompany.companyId}`}
+        mode={mode}
+        companyId={historyCompany.companyId}
+        symbol={historyCompany.symbol}
+        onClose={() => setHistoryCompany(null)}
+    />
+)}
+
+{/* Metric explanation */}
 
             <div className="rounded-lg border bg-muted/20 p-4 text-xs leading-6 text-muted-foreground">
                 <p>

@@ -1,4 +1,4 @@
-import { apiFetch } from "@/lib/api-client";
+﻿import { apiFetch } from "@/lib/api-client";
 
 export type PagedResponse<T> = {
   items: T[];
@@ -1137,6 +1137,7 @@ export type PerformanceHistoryWindow = {
 export type PerformanceSnapshot = {
     companyId: number;
     periodEndDate: string;
+    fiscalYearEndDate: string | null;
 
     currentValue: number | null;
     previousYearValue: number | null;

@@ -1,0 +1,910 @@
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import {
+    getPerformanceSnapshots,
+    getIndustries,
+    type IndustryReference,
+    type PerformanceMode,
+    type PerformanceResponse,
+    type PerformanceSortBy,
+} from "@/api/market-intelligence";
+
+export type { PerformanceMode } from "@/api/market-intelligence";
+
+type PerformanceDashboardProps = {
+    mode: PerformanceMode;
+};
+
+type QueryState = {
+    search: string;
+    industryId: string;
+    industryGroupId: string;
+    pageNumber: number;
+    pageSize: number;
+    sortBy: PerformanceSortBy;
+    sortDir: "asc" | "desc";
+    revision: number;
+};
+
+type LoadResult = {
+    query: QueryState;
+    data: PerformanceResponse | null;
+    error: string | null;
+};
+
+export function PerformanceDashboard({
+    mode,
+}: PerformanceDashboardProps) {
+    return (
+        <PerformanceDashboardContent
+            key={mode}
+            mode={mode}
+        />
+    );
+}
+
+function PerformanceDashboardContent({
+    mode,
+}: PerformanceDashboardProps) {
+    const { t, i18n } = useTranslation("navigation");
+
+    const isPersian = (
+        i18n.resolvedLanguage ?? i18n.language
+    ).toLowerCase().startsWith("fa");
+
+    const tr = (fa: string, en: string) =>
+        isPersian ? fa : en;
+
+    const locale = isPersian ? "fa-IR" : "en-US";
+
+    const isPortfolio = mode === "portfolio";
+
+    const title = isPortfolio
+        ? t("items.portfolioPerformance")
+        : t("items.salesPerformance");
+
+    const [searchInput, setSearchInput] = useState("");
+    
+    const [query, setQuery] = useState<QueryState>({        
+        search: "",        
+        industryId: "",        
+        industryGroupId: "",        
+        pageNumber: 1,        
+        pageSize: 20,        
+        sortBy: "MONTHLYYOY",        
+        sortDir: "desc",        
+        revision: 0,    
+    });
+
+const [industries, setIndustries] =
+    useState<IndustryReference[]>([]);
+
+const [industriesLoading, setIndustriesLoading] =
+    useState(true);
+
+const [industriesError, setIndustriesError] =
+    useState(false);
+
+useEffect(() => {
+    let cancelled = false;
+
+    getIndustries()
+        .then((response) => {
+            if (!cancelled) {
+                setIndustries(response);
+            }
+        })
+        .catch(() => {
+            if (!cancelled) {
+                setIndustriesError(true);
+            }
+        })
+        .finally(() => {
+            if (!cancelled) {
+                setIndustriesLoading(false);
+            }
+        });
+
+    return () => {
+        cancelled = true;
+    };
+}, []);
+
+const industryGroups =
+    industries.find(
+        (item) => item.industryId === query.industryId,
+    )?.groups ?? [];
+
+
+    const [result, setResult] =
+        useState<LoadResult | null>(null);
+
+    // =============================================
+    // Load server-side performance data
+    // =============================================
+
+    useEffect(() => {
+        let cancelled = false;
+
+        getPerformanceSnapshots(mode, {
+    search: query.search,
+    industryId: query.industryId,
+    industryGroupId: query.industryGroupId,
+    pageNumber: query.pageNumber,
+    pageSize: query.pageSize,
+    sortBy: query.sortBy,
+    sortDir: query.sortDir,
+})
+            .then((response) => {
+                if (!cancelled) {
+                    setResult({
+                        query,
+                        data: response,
+                        error: null,
+                    });
+                }
+            })
+            .catch((error: unknown) => {
+                if (!cancelled) {
+                    setResult({
+                        query,
+                        data: null,
+                        error:
+                            error instanceof Error
+                                ? error.message
+                                : "Request failed",
+                    });
+                }
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [mode, query]);
+
+    const currentResult =
+        result?.query === query ? result : null;
+
+    const loading = currentResult === null;
+
+    const data = currentResult?.data ?? null;
+
+    const error = currentResult?.error ?? null;
+
+    const items = data?.items ?? [];
+
+    // =============================================
+    // Formatting
+    // =============================================
+
+    function formatNumber(
+        value: number | null | undefined,
+    ): string {
+        if (value == null || !Number.isFinite(value)) {
+            return "—";
+        }
+
+        return new Intl.NumberFormat(locale, {
+            maximumFractionDigits: 2,
+        }).format(value);
+    }
+
+    function formatPeriod(
+        value: string | null | undefined,
+    ): string {
+        if (!value) {
+            return "—";
+        }
+
+        if (!isPersian) {
+            return value;
+        }
+
+        return value.replace(
+            /[0-9]/g,
+            (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)],
+        );
+    }
+
+    function renderPercent(
+        value: number | null | undefined,
+    ) {
+        if (value == null || !Number.isFinite(value)) {
+            return (
+                <span className="text-muted-foreground">
+                    —
+                </span>
+            );
+        }
+
+        const color =
+            value > 0
+                ? "text-emerald-600 dark:text-emerald-400"
+                : value < 0
+                    ? "text-rose-600 dark:text-rose-400"
+                    : "text-muted-foreground";
+
+        return (
+            <span
+                dir="ltr"
+                className={`whitespace-nowrap font-medium tabular-nums ${color}`}
+            >
+                {Math.round(Math.abs(value))}%
+            </span>
+        );
+    }
+
+    // =============================================
+    // Search, sort and pagination
+    // =============================================
+
+    function applySearch() {
+        setQuery((previous) => ({
+            ...previous,
+            search: searchInput.trim(),
+            pageNumber: 1,
+        }));
+    }
+
+    function clearSearch() {
+        setSearchInput("");
+
+        setQuery((previous) => ({
+            ...previous,
+            search: "",
+            pageNumber: 1,
+        }));
+    }
+
+    function changeSort(sortBy: PerformanceSortBy) {
+        setQuery((previous) => ({
+            ...previous,
+            sortBy,
+            sortDir:
+                previous.sortBy === sortBy
+                    ? previous.sortDir === "asc"
+                        ? "desc"
+                        : "asc"
+                    : sortBy === "SYMBOL" ||
+                        sortBy === "COMPANYNAME"
+                        ? "asc"
+                        : "desc",
+            pageNumber: 1,
+        }));
+    }
+
+    function changePage(pageNumber: number) {
+        setQuery((previous) => ({
+            ...previous,
+            pageNumber: Math.max(1, pageNumber),
+        }));
+    }
+
+    function reload() {
+        setQuery((previous) => ({
+            ...previous,
+            revision: previous.revision + 1,
+        }));
+    }
+
+    function renderSortableHeader(
+        label: string,
+        sortBy: PerformanceSortBy,
+    ) {
+        const active = query.sortBy === sortBy;
+
+        return (
+            <th
+                scope="col"
+                aria-sort={
+                    active
+                        ? query.sortDir === "asc"
+                            ? "ascending"
+                            : "descending"
+                        : "none"
+                }
+                className="whitespace-nowrap px-4 py-3 text-center"
+            >
+                <button
+                    type="button"
+                    onClick={() => changeSort(sortBy)}
+                    className={`inline-flex items-center gap-1 transition-colors hover:text-primary ${
+                        active
+                            ? "font-bold text-primary"
+                            : "font-medium"
+                    }`}
+                >
+                    {label}
+
+                    <span
+                        aria-hidden="true"
+                        className={
+                            active
+                                ? "text-primary"
+                                : "text-muted-foreground"
+                        }
+                    >
+                        {active
+                            ? query.sortDir === "asc"
+                                ? "↑"
+                                : "↓"
+                            : "↕"}
+                    </span>
+                </button>
+            </th>
+        );
+    }
+
+    const buttonClass =
+        "rounded-md border bg-background px-3 py-2 text-sm " +
+        "transition-colors hover:bg-muted " +
+        "disabled:cursor-not-allowed disabled:opacity-40";
+
+    const totalCount = data?.totalCount ?? 0;
+
+    const totalPages = data?.totalPages ?? 0;
+
+    const firstItem =
+        totalCount > 0
+            ? (query.pageNumber - 1) * query.pageSize + 1
+            : 0;
+
+    const lastItem =
+        totalCount > 0
+            ? Math.min(
+                query.pageNumber * query.pageSize,
+                totalCount,
+            )
+            : 0;
+
+    // =============================================
+    // Dashboard
+    // =============================================
+
+    return (
+        <div
+            className="min-w-0 space-y-5 p-3 md:p-6"
+            dir={isPersian ? "rtl" : "ltr"}
+        >
+            {/* Page header */}
+
+            <div className="space-y-2">
+                <h1 className="text-2xl font-bold">
+                    {title}
+                </h1>
+
+                <p className="text-sm text-muted-foreground">
+                    {isPortfolio
+                        ? tr(
+                            "تحلیل تغییرات تاریخی ارزش پرتفوی شرکت‌ها از سال ۱۳۹۹",
+                            "Historical portfolio value analysis since 1399",
+                        )
+                        : tr(
+                            "تحلیل روند فروش و عملکرد تاریخی شرکت‌ها از سال ۱۳۹۹",
+                            "Historical sales performance analysis since 1399",
+                        )}
+                </p>
+            </div>
+
+            {/* Search and controls */}
+
+            <div className="rounded-lg border bg-card p-4">
+                <div className="flex flex-wrap items-center gap-3">
+
+                    <form
+                        className="flex min-w-0 flex-1 flex-wrap items-center gap-2"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            applySearch();
+                        }}
+                    >
+                        <input
+                            type="search"
+                            value={searchInput}
+                            onChange={(event) =>
+                                setSearchInput(event.target.value)
+                            }
+                            placeholder={tr(
+                                "جستجوی نماد یا نام شرکت...",
+                                "Search symbol or company...",
+                            )}
+                            aria-label={tr(
+                                "جستجوی شرکت",
+                                "Search company",
+                            )}
+                            className="h-10 min-w-40 flex-1 rounded-md border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+                        />
+
+                        <button
+                            type="submit"
+                            className="h-10 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:opacity-90"
+                        >
+                            {tr("جستجو", "Search")}
+                        </button>
+
+                        {(searchInput || query.search) && (
+                            <button
+                                type="button"
+                                onClick={clearSearch}
+                                className={buttonClass}
+                            >
+                                {tr("پاک کردن", "Clear")}
+                            </button>
+                        )}
+                    </form>
+                    <div className="flex min-w-0 flex-col items-center gap-2 sm:flex-row">
+                         <select
+                             value={query.industryId}
+                             disabled={industriesLoading || industriesError}
+                             aria-label={tr("صنعت", "Industry")}
+                             onChange={(event) =>
+                                 setQuery((previous) => ({
+                                     ...previous,
+                                     industryId: event.target.value,
+                                     industryGroupId: "",
+                                     pageNumber: 1,
+                                 }))
+                             }
+                             className="h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm sm:w-44"
+                         >
+                             <option value="">
+                                 {tr("همه صنایع", "All industries")}
+                             </option>
+
+                             {industries.map((industry) => (
+                                 <option
+                                     key={industry.industryId}
+                                     value={industry.industryId}
+                                 >
+                                     {industry.industryName}
+                                 </option>
+                             ))}
+                         </select>
+
+                         <select
+                             value={query.industryGroupId}
+                             disabled={
+                                 industriesLoading ||
+                                 industriesError ||
+                                 industryGroups.length === 0
+                             }
+                             aria-label={tr("زیرگروه صنعت", "Industry group")}
+                             onChange={(event) =>
+                                 setQuery((previous) => ({
+                                     ...previous,
+                                     industryGroupId: event.target.value,
+                                     pageNumber: 1,
+                                 }))
+                             }
+                             className="h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm disabled:opacity-50 sm:w-44"
+                         >
+                             <option value="">
+                                 {tr("همه زیرگروه‌ها", "All groups")}
+                             </option>
+
+                             {industryGroups.map((group) => (
+                                 <option
+                                     key={group.industryGroupId}
+                                     value={group.industryGroupId}
+                                 >
+                                     {group.industryGroupName}
+                                 </option>
+                             ))}
+                         </select>
+
+                         {industriesError && (
+                             <span className="text-xs text-rose-600">
+                                 {tr(
+                                     "خطا در دریافت صنایع",
+                                     "Failed to load industries",
+                                 )}
+                             </span>
+                         )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <span className="text-sm text-muted-foreground">
+                            {tr("تعداد نمایش", "Page size")}
+                        </span>
+
+                        <select
+                            value={query.pageSize}
+                            aria-label={tr(
+                                "تعداد ردیف در صفحه",
+                                "Rows per page",
+                            )}
+                            onChange={(event) =>
+                                setQuery((previous) => ({
+                                    ...previous,
+                                    pageSize: Number(
+                                        event.target.value,
+                                    ),
+                                    pageNumber: 1,
+                                }))
+                            }
+                            className="h-10 rounded-md border bg-background px-3 text-sm"
+                        >
+                            {[10, 20, 50, 100].map((size) => (
+                                <option
+                                    key={size}
+                                    value={size}
+                                >
+                                    {formatNumber(size)}
+                                </option>
+                            ))}
+                        </select>
+
+                        <button
+                            type="button"
+                            onClick={reload}
+                            disabled={loading}
+                            className={buttonClass}
+                        >
+                            {tr("بروزرسانی", "Refresh")}
+                        </button>
+                    </div>
+                </div>
+
+                <div className="mt-4 text-sm text-muted-foreground">
+                    {loading
+                        ? tr("در حال دریافت اطلاعات...", "Loading data...")
+                        : !error
+                            ? `${formatNumber(totalCount)} ${tr("شرکت", "companies")}`
+                            : null}
+                </div>
+            </div>
+
+            {/* Error */}
+
+            {error && (
+                <div
+                    role="alert"
+                    className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-4"
+                >
+                    <p className="font-medium text-rose-600 dark:text-rose-400">
+                        {tr(
+                            "خطا در دریافت اطلاعات عملکرد",
+                            "Failed to load performance data",
+                        )}
+                    </p>
+
+                    <p
+                        dir="auto"
+                        className="mt-2 break-all text-sm text-muted-foreground"
+                    >
+                        {error}
+                    </p>
+
+                    <button
+                        type="button"
+                        onClick={reload}
+                        className={`mt-3 ${buttonClass}`}
+                    >
+                        {tr("تلاش مجدد", "Try again")}
+                    </button>
+                </div>
+            )}
+
+            {/* Performance table */}
+
+            {!error && (
+                <div
+                    aria-busy={loading}
+                    className="min-w-0 overflow-hidden rounded-lg border bg-card"
+                >
+                    <div className="overflow-x-auto">
+                        <table className="w-full min-w-[1050px] text-sm">
+                            <thead className="border-b bg-muted/50 text-muted-foreground">
+                                <tr>
+                                    <th className="px-3 py-3 text-center">
+                                        #
+                                    </th>
+
+                                    {renderSortableHeader(
+                                        tr("نماد", "Symbol"),
+                                        "SYMBOL",
+                                    )}
+
+                                    {renderSortableHeader(
+                                        tr("نام شرکت", "Company"),
+                                        "COMPANYNAME",
+                                    )}
+
+                                    <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                                        {tr("پایان دوره", "Period")}
+                                    </th>
+
+                                    {renderSortableHeader(
+                                        isPortfolio
+                                            ? tr(
+                                                "ارزش پرتفوی",
+                                                "Portfolio value",
+                                            )
+                                            : tr(
+                                                "فروش ماهانه",
+                                                "Monthly sales",
+                                            ),
+                                        "CURRENTVALUE",
+                                    )}
+
+                                    {renderSortableHeader(
+                                        tr("رشد سالانه ماه", "Monthly YoY"),
+                                        "MONTHLYYOY",
+                                    )}
+
+                                    {renderSortableHeader(
+                                        tr("عملکرد ۳ ماهه", "3 months"),
+                                        "THREEMONTH",
+                                    )}
+
+                                    {renderSortableHeader(
+                                        tr("عملکرد ۶ ماهه", "6 months"),
+                                        "SIXMONTH",
+                                    )}
+
+                                    {renderSortableHeader(
+                                        tr("از ابتدای سال مالی", "Fiscal YTD"),
+                                        "YTD",
+                                    )}
+
+                                    <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                                        {tr("دسترسی", "Access")}
+                                    </th>
+                                </tr>
+                            </thead>
+
+                            <tbody>
+                                {loading && (
+                                    <tr>
+                                        <td
+                                            colSpan={10}
+                                            className="h-40 text-center text-muted-foreground"
+                                        >
+                                            <span
+                                                role="status"
+                                                className="animate-pulse"
+                                            >
+                                                {tr(
+                                                    "در حال دریافت اطلاعات...",
+                                                    "Loading performance data...",
+                                                )}
+                                            </span>
+                                        </td>
+                                    </tr>
+                                )}
+
+                                {!loading && items.length === 0 && (
+                                    <tr>
+                                        <td
+                                            colSpan={10}
+                                            className="h-40 text-center text-muted-foreground"
+                                        >
+                                            {tr(
+                                                "اطلاعاتی یافت نشد.",
+                                                "No results found.",
+                                            )}
+                                        </td>
+                                    </tr>
+                                )}
+
+                                {!loading &&
+                                    items.map((item, index) => {
+                                        const snapshot = item.isLocked
+                                            ? null
+                                            : item.snapshot;
+
+                                        return (
+                                            <tr
+                                                key={item.companyId}
+                                                className="border-b transition-colors last:border-b-0 hover:bg-muted/30"
+                                            >
+                                                <td className="px-3 py-4 text-center text-muted-foreground">
+                                                    {formatNumber(
+                                                        firstItem + index,
+                                                    )}
+                                                </td>
+
+                                                <td className="whitespace-nowrap px-4 py-4 text-center font-bold">
+                                                    {item.symbol || "—"}
+                                                </td>
+
+                                                <td className="min-w-44 px-4 py-4">
+                                                    {item.companyName || "—"}
+                                                </td>
+
+                                                <td
+                                                    dir="ltr"
+                                                    className="whitespace-nowrap px-4 py-4 text-center tabular-nums"
+                                                >
+                                                    {formatPeriod(
+                                                        snapshot?.periodEndDate,
+                                                    )}
+                                                </td>
+
+                                                {item.isLocked ? (
+                                                    <td
+                                                        colSpan={5}
+                                                        className="px-4 py-4 text-center"
+                                                    >
+                                                        <span className="text-xs text-muted-foreground">
+                                                            {tr(
+                                                                "نیازمند دسترسی اشتراک",
+                                                                "Subscription required",
+                                                            )}
+                                                        </span>
+                                                    </td>
+                                                ) : (
+                                                    <>
+                                                        <td
+                                                            dir="ltr"
+                                                            className="whitespace-nowrap px-4 py-4 text-center font-medium tabular-nums"
+                                                        >
+                                                            {formatNumber(
+                                                                snapshot?.currentValue,
+                                                            )}
+                                                        </td>
+
+                                                        <td className="px-4 py-4 text-center">
+                                                            {renderPercent(
+                                                                snapshot?.monthlyYoYGrowthPercent,
+                                                            )}
+                                                        </td>
+
+                                                        <td className="px-4 py-4 text-center">
+                                                            {renderPercent(
+                                                                snapshot?.threeMonthGrowthPercent,
+                                                            )}
+                                                        </td>
+
+                                                        <td className="px-4 py-4 text-center">
+                                                            {renderPercent(
+                                                                snapshot?.sixMonthGrowthPercent,
+                                                            )}
+                                                        </td>
+
+                                                        <td className="px-4 py-4 text-center">
+                                                            {renderPercent(
+                                                                snapshot?.yearToDateGrowthPercent,
+                                                            )}
+                                                        </td>
+                                                    </>
+                                                )}
+
+                                                <td className="whitespace-nowrap px-4 py-4 text-center">
+                                                    {item.isLocked ? (
+                                                        <span className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
+                                                            {tr(
+                                                                "قفل",
+                                                                "Locked",
+                                                            )}
+                                                        </span>
+                                                    ) : item.hasLatestAccess ? (
+                                                        <span className="rounded-md bg-emerald-500/10 px-2 py-1 text-xs text-emerald-600 dark:text-emerald-400">
+                                                            {tr(
+                                                                "آخرین دوره",
+                                                                "Latest",
+                                                            )}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="rounded-md bg-amber-500/10 px-2 py-1 text-xs text-amber-700 dark:text-amber-400">
+                                                            {tr(
+                                                                "تاریخی",
+                                                                "Historical",
+                                                            )}
+                                                        </span>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    {/* Pagination */}
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t p-4">
+                        <div className="text-xs text-muted-foreground">
+                            {!loading &&
+                                `${tr("نمایش", "Showing")} ${formatNumber(firstItem)} ${tr("تا", "to")} ${formatNumber(lastItem)} ${tr("از", "of")} ${formatNumber(totalCount)}`}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={() => changePage(1)}
+                                disabled={
+                                    loading ||
+                                    query.pageNumber <= 1
+                                }
+                                className={buttonClass}
+                            >
+                                {tr("اول", "First")}
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    changePage(
+                                        query.pageNumber - 1,
+                                    )
+                                }
+                                disabled={
+                                    loading ||
+                                    query.pageNumber <= 1
+                                }
+                                className={buttonClass}
+                            >
+                                {tr("قبلی", "Previous")}
+                            </button>
+
+                            <span className="px-2 text-sm tabular-nums">
+                                {formatNumber(
+                                    totalPages > 0
+                                        ? query.pageNumber
+                                        : 0,
+                                )}
+                                {" / "}
+                                {formatNumber(totalPages)}
+                            </span>
+
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    changePage(
+                                        query.pageNumber + 1,
+                                    )
+                                }
+                                disabled={
+                                    loading ||
+                                    !data?.hasNext
+                                }
+                                className={buttonClass}
+                            >
+                                {tr("بعدی", "Next")}
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    changePage(totalPages)
+                                }
+                                disabled={
+                                    loading ||
+                                    totalPages === 0 ||
+                                    query.pageNumber >= totalPages
+                                }
+                                className={buttonClass}
+                            >
+                                {tr("آخر", "Last")}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Metric explanation */}
+
+            <div className="rounded-lg border bg-muted/20 p-4 text-xs leading-6 text-muted-foreground">
+                <p>
+                    {isPortfolio
+                        ? tr(
+                            "درصدهای عملکرد بیانگر تغییر ارزش پرتفوی هستند و الزاماً معادل بازده سرمایه‌گذاری نیستند.",
+                            "Performance percentages represent changes in portfolio value, not necessarily investment returns.",
+                        )
+                        : tr(
+                            "عملکرد سه‌ماهه، شش‌ماهه و از ابتدای سال مالی بر اساس مقایسه فروش تجمیعی با دوره مشابه سال قبل محاسبه می‌شود.",
+                            "Three-month, six-month and fiscal YTD growth compare cumulative sales with the equivalent prior-year periods.",
+                        )}
+                </p>
+
+                <p>
+                    {tr(
+                        "علامت — نشان‌دهنده اطلاعات ناموجود یا غیرقابل محاسبه است.",
+                        "A dash indicates unavailable or non-calculable data.",
+                    )}
+                </p>
+            </div>
+        </div>
+    );
+}

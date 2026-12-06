@@ -1,6 +1,7 @@
 ﻿using FSH.Modules.MarketIntelligence.Contracts.Dtos;
 using FSH.Modules.MarketIntelligence.Contracts.v1.Performance;
 using FSH.Modules.MarketIntelligence.Data;
+using FSH.Modules.MarketIntelligence.Domain.Enums;
 using FSH.Modules.MarketIntelligence.Services.Subscriptions;
 using Mediator;
 using Microsoft.EntityFrameworkCore;
@@ -121,6 +122,74 @@ public sealed class GetPerformanceHistoryQueryHandler(
                 x.PeriodEndDate,
                 "1399/01/01") >= 0)
             .ToList();
+
+        // Resolve fiscal year metadata for accessible periods.
+        if (items.Count > 0)
+        {
+            string[] periods = items
+                .Select(x => x.PeriodEndDate)
+                .Distinct()
+                .ToArray();
+
+            var fiscalDates = isPortfolio
+                ? await (
+                    from valuation in dbContext
+                        .PortfolioValuationSnapshots.AsNoTracking()
+                    join metadata in dbContext
+                        .InvestmentPortfolioReportMetadata.AsNoTracking()
+                        on (Guid?)valuation.CurrentDisclosureId
+                        equals (Guid?)metadata.DisclosureId
+                    where valuation.CompanyId == query.CompanyId
+                        && periods.Contains(valuation.PeriodEndDate)
+                        && metadata.SourceType ==
+                            PortfolioSourceType.MonthlyActivity
+                    select new
+                    {
+                        valuation.PeriodEndDate,
+                        YearEndDate = metadata.YearEndToDate
+                    })
+                    .Distinct()
+                    .ToListAsync(cancellationToken)
+                : await dbContext.MonthlyActivitySummaries
+                    .AsNoTracking()
+                    .Where(x =>
+                        x.CompanyId == query.CompanyId &&
+                        periods.Contains(x.PeriodEndDate))
+                    .Select(x => new
+                    {
+                        x.PeriodEndDate,
+                        x.YearEndDate
+                    })
+                    .Distinct()
+                    .ToListAsync(cancellationToken);
+
+            var fiscalYearByPeriod = fiscalDates
+                .Where(x =>
+                    !string.IsNullOrWhiteSpace(x.YearEndDate))
+                .GroupBy(x => x.PeriodEndDate)
+                .ToDictionary(
+                    group => group.Key,
+                    group =>
+                    {
+                        var dates = group
+                            .Select(x => x.YearEndDate!.Trim())
+                            .Distinct(StringComparer.Ordinal)
+                            .ToArray();
+
+                        return dates.Length == 1
+                            ? dates[0]
+                            : null;
+                    });
+
+            items = items
+                .Select(item => item with
+                {
+                    FiscalYearEndDate =
+                        fiscalYearByPeriod.GetValueOrDefault(
+                            item.PeriodEndDate)
+                })
+                .ToList();
+        }
 
         return new PerformanceHistoryResponse
         {
