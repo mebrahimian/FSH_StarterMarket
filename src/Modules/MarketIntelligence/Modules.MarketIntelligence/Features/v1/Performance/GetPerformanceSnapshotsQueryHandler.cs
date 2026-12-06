@@ -1,4 +1,4 @@
-﻿using FSH.Framework.Shared.Persistence;
+using System.Globalization;
 using FSH.Modules.MarketIntelligence.Contracts.Dtos;
 using FSH.Modules.MarketIntelligence.Contracts.v1.Performance;
 using FSH.Modules.MarketIntelligence.Data;
@@ -16,9 +16,9 @@ public sealed class GetPerformanceSnapshotsQueryHandler(
     LatestDataAccessService latestDataAccessService)
     : IQueryHandler<
         GetPerformanceSnapshotsQuery,
-        PagedResponse<PerformanceCompanyItemDto>>
+        PerformanceSnapshotsResponse>
 {
-    public async ValueTask<PagedResponse<PerformanceCompanyItemDto>> Handle(
+    public async ValueTask<PerformanceSnapshotsResponse> Handle(
         GetPerformanceSnapshotsQuery query,
         CancellationToken cancellationToken)
     {
@@ -40,6 +40,11 @@ public sealed class GetPerformanceSnapshotsQueryHandler(
                 "Invalid performance mode.",
                 nameof(query));
         }
+
+        string? periodMonth =
+            string.IsNullOrWhiteSpace(query.PeriodMonth)
+                ? null
+                : query.PeriodMonth.Trim();
 
         int page = Math.Max(1, query.PageNumber);
 
@@ -180,6 +185,12 @@ public sealed class GetPerformanceSnapshotsQueryHandler(
             .Where(x => MatchesSearch(x.Key))
             .Where(x => MatchesIndustry(x.Key))
             .Where(x => MatchesIndustryGroup(x.Key))
+            .Where(x =>
+                periodMonth is null ||
+                x.Any(snapshot =>
+                    snapshot.PeriodEndDate.StartsWith(
+                        periodMonth + "/",
+                        StringComparison.Ordinal)))
             .ToList();
 
         Guid[] selectedIds = groups
@@ -188,7 +199,8 @@ public sealed class GetPerformanceSnapshotsQueryHandler(
                 scope.CanAccessLatest(x.Key))
             .Select(x => SelectSnapshot(
                 x,
-                scope.CanAccessLatest(x.Key)))
+                scope.CanAccessLatest(x.Key),
+                periodMonth))
             .OfType<SnapshotKey>()
             .Select(x => x.Id)
             .ToArray();
@@ -265,6 +277,24 @@ public sealed class GetPerformanceSnapshotsQueryHandler(
             })
             .ToList();
 
+        if (periodMonth is not null)
+        {
+            items = items
+                .Where(x =>
+                    x.IsLocked ||
+                    x.Snapshot is not null)
+                .ToList();
+        }
+
+        PerformanceAggregateDto? aggregate = periodMonth is null
+            ? null
+            : await BuildAggregateAsync(
+                isPortfolio,
+                periodMonth,
+                items,
+                keys,
+                cancellationToken);
+
         bool ascending = string.Equals(
             query.SortDir,
             "asc",
@@ -314,8 +344,9 @@ public sealed class GetPerformanceSnapshotsQueryHandler(
         int totalPages = (int)Math.Ceiling(
             items.Count / (double)size);
 
-        return new PagedResponse<PerformanceCompanyItemDto>
+        return new PerformanceSnapshotsResponse
         {
+            Aggregate = aggregate,
             Items = page > totalPages
                 ? []
                 : ordered
@@ -331,9 +362,199 @@ public sealed class GetPerformanceSnapshotsQueryHandler(
         };
     }
 
+    private async Task<PerformanceAggregateDto> BuildAggregateAsync(
+        bool isPortfolio,
+        string periodMonth,
+        List<PerformanceCompanyItemDto> items,
+        IReadOnlyList<SnapshotKey> keys,
+        CancellationToken cancellationToken)
+    {
+        var snapshots = items
+            .Where(x => !x.IsLocked && x.Snapshot is not null)
+            .Select(x => x.Snapshot!)
+            .ToList();
+
+        var currentValues = snapshots
+            .Where(x => x.CurrentValue.HasValue)
+            .Select(x => x.CurrentValue!.Value)
+            .ToList();
+
+        var monthlyYoY = CalculateAggregateMetric(
+            snapshots.Select(x => (
+                x.CurrentValue,
+                x.PreviousYearValue)));
+
+        PerformanceAggregateMetricDto threeMonth;
+        PerformanceAggregateMetricDto sixMonth;
+
+        if (!isPortfolio)
+        {
+            // Sales: compare cumulative amounts
+            // against equivalent prior-year periods.
+
+            threeMonth = CalculateAggregateMetric(
+                snapshots.Select(x => (
+                    x.RollingThreeMonthAmount,
+                    x.PreviousYearRollingThreeMonthAmount)));
+
+            sixMonth = CalculateAggregateMetric(
+                snapshots.Select(x => (
+                    x.RollingSixMonthAmount,
+                    x.PreviousYearRollingSixMonthAmount)));
+        }
+        else
+        {
+            // Portfolio: compare point-in-time values.
+            // Never sum portfolio values across months.
+
+            string threeMonthPeriod =
+                GetEarlierMonth(periodMonth, 3);
+
+            string sixMonthPeriod =
+                GetEarlierMonth(periodMonth, 6);
+
+            var companyIds = snapshots
+                .Select(x => x.CompanyId)
+                .ToHashSet();
+
+            Guid[] earlierIds = keys
+                .Where(x =>
+                    companyIds.Contains(x.CompanyId) &&
+                    (x.PeriodEndDate.StartsWith(
+                        threeMonthPeriod + "/",
+                        StringComparison.Ordinal) ||
+                     x.PeriodEndDate.StartsWith(
+                        sixMonthPeriod + "/",
+                        StringComparison.Ordinal)))
+                .GroupBy(x => (
+                    x.CompanyId,
+                    Month: x.PeriodEndDate[..7]))
+                .Select(group => group
+                    .OrderByDescending(
+                        x => x.PeriodEndDate,
+                        StringComparer.Ordinal)
+                    .ThenBy(x => x.Id)
+                    .First()
+                    .Id)
+                .ToArray();
+
+            var earlierRows = await dbContext
+                .PortfolioPerformanceSnapshots
+                .AsNoTracking()
+                .Where(x => earlierIds.Contains(x.Id))
+                .Select(x => new
+                {
+                    x.CompanyId,
+                    x.PeriodEndDate,
+                    x.CurrentPortfolioValue
+                })
+                .ToListAsync(cancellationToken);
+
+            var earlierValues = earlierRows
+                .ToDictionary(
+                    x => (
+                        x.CompanyId,
+                        Month: x.PeriodEndDate[..7]),
+                    x => x.CurrentPortfolioValue);
+
+            threeMonth = CalculateAggregateMetric(
+                snapshots.Select(x => (
+                    x.CurrentValue,
+                    earlierValues.GetValueOrDefault((
+                        x.CompanyId,
+                        threeMonthPeriod)))));
+
+            sixMonth = CalculateAggregateMetric(
+                snapshots.Select(x => (
+                    x.CurrentValue,
+                    earlierValues.GetValueOrDefault((
+                        x.CompanyId,
+                        sixMonthPeriod)))));
+        }
+
+        return new PerformanceAggregateDto
+        {
+            PeriodMonth = periodMonth,
+
+            ResultCompanyCount = items.Count,
+
+            ValueCompanyCount = currentValues.Count,
+
+            CurrentValue = currentValues.Count > 0
+                ? currentValues.Sum()
+                : null,
+
+            MonthlyYoY = monthlyYoY,
+
+            ThreeMonth = threeMonth,
+
+            SixMonth = sixMonth
+        };
+    }
+
+    private static PerformanceAggregateMetricDto
+        CalculateAggregateMetric(
+            IEnumerable<(
+                decimal? Current,
+                decimal? Previous)> values)
+    {
+        var comparable = values
+            .Where(x =>
+                x.Current.HasValue &&
+                x.Previous.HasValue)
+            .ToList();
+
+        if (comparable.Count == 0)
+        {
+            return new PerformanceAggregateMetricDto(
+                null,
+                null,
+                null,
+                0);
+        }
+
+        decimal current = comparable.Sum(
+            x => x.Current.GetValueOrDefault());
+
+        decimal previous = comparable.Sum(
+            x => x.Previous.GetValueOrDefault());
+
+        decimal? growth = previous > 0
+            ? Math.Round(
+                (current - previous) / previous * 100m,
+                2)
+            : null;
+
+        return new PerformanceAggregateMetricDto(
+            current,
+            previous,
+            growth,
+            comparable.Count);
+    }
+
+    private static string GetEarlierMonth(
+        string periodMonth,
+        int months)
+    {
+        int year = int.Parse(
+            periodMonth.AsSpan(0, 4),
+            CultureInfo.InvariantCulture);
+
+        int month = int.Parse(
+            periodMonth.AsSpan(5, 2),
+            CultureInfo.InvariantCulture);
+
+        int index = year * 12 + month - 1 - months;
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{index / 12:0000}/{index % 12 + 1:00}");
+    }
+
     private static SnapshotKey? SelectSnapshot(
         IEnumerable<SnapshotKey> snapshots,
-        bool hasLatestAccess)
+        bool hasLatestAccess,
+        string? periodMonth)
     {
         var ordered = snapshots
             .OrderByDescending(
@@ -346,18 +567,25 @@ public sealed class GetPerformanceSnapshotsQueryHandler(
             return null;
         }
 
-        if (hasLatestAccess)
+        IEnumerable<SnapshotKey> eligible = ordered;
+
+        if (!hasLatestAccess)
         {
-            return ordered[0];
+            string latestMonth =
+                ordered[0].PeriodEndDate[..7];
+
+            eligible = eligible.Where(x =>
+                !x.PeriodEndDate.StartsWith(
+                    latestMonth,
+                    StringComparison.Ordinal));
         }
 
-        string latestMonth =
-            ordered[0].PeriodEndDate[..7];
-
-        return ordered.FirstOrDefault(x =>
-            !x.PeriodEndDate.StartsWith(
-                latestMonth,
-                StringComparison.Ordinal));
+        return periodMonth is null
+            ? eligible.FirstOrDefault()
+            : eligible.FirstOrDefault(x =>
+                x.PeriodEndDate.StartsWith(
+                    periodMonth + "/",
+                    StringComparison.Ordinal));
     }
 
     private static IOrderedEnumerable<PerformanceCompanyItemDto>

@@ -1,4 +1,4 @@
-﻿import { apiFetch } from "@/lib/api-client";
+import { apiFetch } from "@/lib/api-client";
 
 export type PagedResponse<T> = {
   items: T[];
@@ -1179,8 +1179,30 @@ export type PerformanceCompanyItem = {
     snapshot: PerformanceSnapshot | null;
 };
 
+export type PerformanceAggregateMetric = {
+    currentValue: number | null;
+    previousValue: number | null;
+    growthPercent: number | null;
+    companyCount: number;
+};
+
+export type PerformanceAggregate = {
+    periodMonth: string;
+
+    resultCompanyCount: number;
+    valueCompanyCount: number;
+
+    currentValue: number | null;
+
+    monthlyYoY: PerformanceAggregateMetric | null;
+    threeMonth: PerformanceAggregateMetric | null;
+    sixMonth: PerformanceAggregateMetric | null;
+};
+
 export type PerformanceResponse =
-    PagedResponse<PerformanceCompanyItem>;
+    PagedResponse<PerformanceCompanyItem> & {
+        aggregate: PerformanceAggregate | null;
+    };
 
 export type PerformanceHistoryResponse = {
     companyId: number;
@@ -1201,6 +1223,7 @@ export type PerformanceSortBy =
     | "YTD";
 
 export type PerformanceQueryParams = {
+    periodMonth?: string;
     search?: string;
     pageNumber?: number;
     pageSize?: number;
@@ -1253,6 +1276,10 @@ export function getPerformanceSnapshots(
         params.industryGroupId.trim(),
     );
 }
+    if (params.periodMonth?.trim()) {
+        query.set("periodMonth", params.periodMonth.trim());
+    }
+
     return apiFetch<PerformanceResponse>(
         `/api/v1/marketintelligence/performance/${mode}?${query.toString()}`,
         {

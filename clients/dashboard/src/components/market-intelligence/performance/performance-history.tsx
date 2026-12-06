@@ -14,14 +14,14 @@ import {
     type PerformanceMode,
     type PerformanceHistoryResponse,
 } from "@/api/market-intelligence";
-
+import { PerformanceRawData } from "./performance-raw-data";
 type PerformanceHistoryProps = {
     mode: PerformanceMode;
     companyId: number;
     symbol: string | null;
     onClose: () => void;
+    view?: "performance" | "raw";
 };
-
 const persianMonths = [
     "فروردین",
     "اردیبهشت",
@@ -42,6 +42,7 @@ export function PerformanceHistory({
     companyId,
     symbol,
     onClose,
+    view = "performance",
 }: PerformanceHistoryProps) {
     const { i18n } = useTranslation();
 
@@ -365,7 +366,13 @@ export function PerformanceHistory({
                 </p>
             )}
     </div>
-
+    {view === "raw" ? (
+    <PerformanceRawData
+        mode={mode}
+        items={items}
+        months={displayMonths}
+    />
+) : (
     <div className="min-w-0 overflow-x-auto rounded-lg border">
 
         <table className="w-full min-w-[760px] text-sm">
@@ -567,7 +574,7 @@ export function PerformanceHistory({
         </table>
 
     </div>
-
+    )}
 <p className="text-xs text-muted-foreground">
                             {tr(
                                 "علامت — نشان‌دهنده اطلاعات ناموجود یا خارج از محدوده دسترسی است.",

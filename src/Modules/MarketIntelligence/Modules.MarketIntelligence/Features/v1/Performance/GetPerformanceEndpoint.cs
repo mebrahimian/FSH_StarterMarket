@@ -1,4 +1,4 @@
-﻿using FSH.Framework.Shared.Identity.Authorization;
+using FSH.Framework.Shared.Identity.Authorization;
 using FSH.Modules.MarketIntelligence.Contracts.Authorization;
 using FSH.Modules.MarketIntelligence.Contracts.v1.Performance;
 using Mediator;
@@ -24,6 +24,7 @@ public static class GetPerformanceEndpoint
                 string? sortDir,
                 string? industryGroupId,
                 string? industryId,
+                string? periodMonth,
                 IMediator mediator,
                 CancellationToken cancellationToken) =>
             {
@@ -31,6 +32,23 @@ public static class GetPerformanceEndpoint
                 {
                     return Results.BadRequest(
                         "Invalid performance mode.");
+                }
+
+                periodMonth = string.IsNullOrWhiteSpace(periodMonth)
+                    ? null
+                    : periodMonth.Trim();
+
+                if (periodMonth is not null &&
+                    (periodMonth.Length != 7 ||
+                     periodMonth[4] != '/' ||
+                     periodMonth.Take(4).Any(c => !char.IsAsciiDigit(c)) ||
+                     periodMonth.Skip(5).Any(c => !char.IsAsciiDigit(c)) ||
+                     string.CompareOrdinal(periodMonth, "1399/01") < 0 ||
+                     string.CompareOrdinal(periodMonth[5..], "01") < 0 ||
+                     string.CompareOrdinal(periodMonth[5..], "12") > 0))
+                {
+                    return Results.BadRequest(
+                        "Invalid period month. Expected yyyy/MM.");
                 }
 
                 var response = await mediator.Send(
@@ -42,7 +60,8 @@ public static class GetPerformanceEndpoint
                         SortBy: sortBy,
                         SortDir: sortDir,
                         IndustryGroupId: industryGroupId,
-                        IndustryId: industryId),
+                        IndustryId: industryId,
+                        PeriodMonth: periodMonth),
                     cancellationToken);
 
                 return Results.Ok(response);
