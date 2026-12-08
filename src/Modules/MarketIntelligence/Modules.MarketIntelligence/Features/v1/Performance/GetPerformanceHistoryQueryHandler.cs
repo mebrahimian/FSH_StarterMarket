@@ -61,6 +61,10 @@ public sealed class GetPerformanceHistoryQueryHandler(
             })
             .SingleOrDefaultAsync(cancellationToken);
 
+        // =============================================
+        // Subscription access
+        // =============================================
+
         if (isPortfolio && !hasLatestAccess)
         {
             return new PerformanceHistoryResponse
@@ -72,6 +76,10 @@ public sealed class GetPerformanceHistoryQueryHandler(
                 HasLatestAccess = false
             };
         }
+
+        // =============================================
+        // Performance history
+        // =============================================
 
         List<PerformanceSnapshotDto> items;
 
@@ -97,9 +105,6 @@ public sealed class GetPerformanceHistoryQueryHandler(
                 .OrderBy(x => x.PeriodEndDate)
                 .ToListAsync(cancellationToken);
 
-            // Exclude the latest available month
-            // for users without latest-data access.
-
             if (!hasLatestAccess && snapshots.Count > 0)
             {
                 string latestMonth =
@@ -123,7 +128,10 @@ public sealed class GetPerformanceHistoryQueryHandler(
                 "1399/01/01") >= 0)
             .ToList();
 
-        // Resolve fiscal year metadata for accessible periods.
+        // =============================================
+        // Fiscal year metadata
+        // =============================================
+
         if (items.Count > 0)
         {
             string[] periods = items
@@ -191,6 +199,69 @@ public sealed class GetPerformanceHistoryQueryHandler(
                 .ToList();
         }
 
+        // =============================================
+        // Latest market data
+        // =============================================
+
+        PerformanceMarketDataDto? marketData = null;
+
+        if (hasLatestAccess)
+        {
+            var instrumentIds = await dbContext.Database
+                .SqlQuery<int>(
+                    $"""
+                    SELECT DISTINCT InstrumentId AS [Value]
+                    FROM marketintelligence.CompanyProfileView
+                    WHERE CompanyId = {query.CompanyId}
+                    """)
+                .ToListAsync(cancellationToken);
+
+            if (instrumentIds.Count == 1)
+            {
+                int instrumentId = instrumentIds[0];
+
+                var price = await dbContext.DailyPrices
+                    .AsNoTracking()
+                    .Where(x =>
+                        x.InstrumentId == instrumentId &&
+                        x.Volume > 0 &&
+                        x.ClosingPrice > 0)
+                    .OrderByDescending(x => x.TradeDate)
+                    .Select(x => new
+                    {
+                        x.ClosingPrice,
+                        x.TradeDate
+                    })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                var valuation = await dbContext
+                    .InstrumentValuationHistory
+                    .AsNoTracking()
+                    .Where(x => x.InstrumentId == instrumentId)
+                    .OrderByDescending(x => x.ObservedDate)
+                    .Select(x => new
+                    {
+                        x.Eps,
+                        x.PE,
+                        x.SectorPE,
+                        x.ObservedDate
+                    })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                marketData = new PerformanceMarketDataDto(
+                    price?.ClosingPrice,
+                    price?.TradeDate,
+                    valuation?.Eps,
+                    valuation?.PE,
+                    valuation?.SectorPE,
+                    valuation?.ObservedDate);
+            }
+        }
+
+        // =============================================
+        // Response
+        // =============================================
+
         return new PerformanceHistoryResponse
         {
             CompanyId = query.CompanyId,
@@ -198,6 +269,7 @@ public sealed class GetPerformanceHistoryQueryHandler(
             CompanyName = company?.CompanyName,
             IsLocked = false,
             HasLatestAccess = hasLatestAccess,
+            MarketData = marketData,
             Items = items
         };
     }

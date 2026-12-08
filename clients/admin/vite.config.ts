@@ -73,7 +73,7 @@ export default defineConfig(({ mode }) => {
                 "/api": {
                     target: apiBase,
                     changeOrigin: true,
-                    secure: false,
+                    secure: true,
                 },
                 "/health": {
                     target: apiBase,

@@ -9,13 +9,11 @@ import type {
 type PerformanceAggregateProps = {
     mode: PerformanceMode;
     aggregate: AggregateData;
-    scopeName: string;
 };
 
 export function PerformanceAggregate({
     mode,
     aggregate,
-    scopeName,
 }: PerformanceAggregateProps) {
     const { i18n } = useTranslation();
 
@@ -99,26 +97,6 @@ export function PerformanceAggregate({
 
     return (
         <section className="min-w-0 space-y-4">
-
-            <div className="space-y-1 text-center">
-
-                <h2 className="text-lg font-bold">
-                    {scopeName}
-                </h2>
-
-                <p className="text-sm text-muted-foreground">
-                    <span dir="ltr">
-                        {aggregate.periodMonth}
-                    </span>
-                    {" — "}
-                    {tr(
-                        "عملکرد تجمیعی",
-                        "Aggregate performance",
-                    )}
-                </p>
-
-            </div>
-
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
 
                 <div className="min-w-0 rounded-lg border bg-card p-4 text-center">

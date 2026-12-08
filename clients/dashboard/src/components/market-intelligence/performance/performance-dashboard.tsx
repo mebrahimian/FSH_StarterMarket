@@ -1,3 +1,5 @@
+import { PerformanceAnalysis } from "./performance-analysis";
+import type { PerformanceSnapshot } from "@/api/market-intelligence";
 import { useEffect, useState } from "react";
 import { PerformanceHistory } from "./performance-history";
 import { useTranslation } from "react-i18next";
@@ -74,7 +76,11 @@ function PerformanceDashboardContent({
         symbol: string | null;
         view: "performance" | "raw";
     } | null>(null);
-    
+    const [analysisCompany, setAnalysisCompany] =
+    useState<{
+        symbol: string | null;
+        snapshot: PerformanceSnapshot;
+    } | null>(null);
     const dateParts = new Intl.DateTimeFormat(
         "en-US-u-ca-persian-nu-latn",
         {
@@ -147,7 +153,7 @@ const [industriesError, setIndustriesError] =
 useEffect(() => {
     let cancelled = false;
 
-    getIndustries()
+    getIndustries(mode)
         .then((response) => {
             if (!cancelled) {
                 setIndustries(response);
@@ -167,7 +173,7 @@ useEffect(() => {
     return () => {
         cancelled = true;
     };
-}, []);
+}, [mode]);
 
 const industryGroups =
     industries.find(
@@ -234,21 +240,6 @@ const industryGroups =
     const items = data?.items ?? [];
     const aggregate = data?.aggregate ?? null;
 
-const selectedIndustry = industries.find(
-    item => item.industryId === query.industryId,
-);
-
-const selectedIndustryGroup =
-    selectedIndustry?.groups.find(
-        item =>
-            item.industryGroupId === query.industryGroupId,
-    );
-
-const aggregateScopeName = query.search
-    ? tr("نتایج جستجو", "Search results")
-    : selectedIndustryGroup?.industryGroupName
-        ?? selectedIndustry?.industryName
-        ?? tr("همه صنایع", "All industries");
     // =============================================
     // Formatting
     // =============================================
@@ -407,7 +398,7 @@ const aggregateScopeName = query.search
                             : "descending"
                         : "none"
                 }
-                className="whitespace-nowrap px-4 py-3 text-center"
+                className="whitespace-nowrap px-2 py-3 text-center"
             >
                 <button
                     type="button"
@@ -782,8 +773,7 @@ const aggregateScopeName = query.search
             {!loading && !error && aggregate && (            
                <PerformanceAggregate            
                  mode={mode}            
-                 aggregate={aggregate}            
-                 scopeName={aggregateScopeName}/>)               
+                 aggregate={aggregate}/>)               
             }
             {/* Performance table */}
 
@@ -793,10 +783,10 @@ const aggregateScopeName = query.search
                     className="min-w-0 overflow-hidden rounded-lg border bg-card"
                 >
                     <div className="overflow-x-auto">
-                        <table className="w-full min-w-[1050px] text-sm">
+                        <table className="w-full text-sm">
                             <thead className="border-b bg-muted/50 text-muted-foreground">
                                 <tr>
-                                    <th className="px-3 py-3 text-center">
+                                    <th className="py-3 text-center">
                                         #
                                     </th>
 
@@ -806,49 +796,52 @@ const aggregateScopeName = query.search
                                     )}
 
                                     {renderSortableHeader(
-                                        tr("نام شرکت", "Company"),
+                                        tr("نام‌شرکت", "Company"),
                                         "COMPANYNAME",
                                     )}
 
-                                    <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
-                                        {tr("پایان دوره", "Period")}
+                                    <th className="whitespace-nowrap py-3 text-center font-medium">
+                                        {tr("پایان‌دوره", "Period")}
                                     </th>
 
                                     {renderSortableHeader(
                                         isPortfolio
                                             ? tr(
-                                                "ارزش پرتفوی",
+                                                "ارزش‌پرتفوی",
                                                 "Portfolio value",
                                             )
                                             : tr(
-                                                "فروش ماهانه",
+                                                "فروش‌ماهانه",
                                                 "Monthly sales",
                                             ),
                                         "CURRENTVALUE",
                                     )}
 
                                     {renderSortableHeader(
-                                        tr("رشد سالانه ماه", "Monthly YoY"),
+                                        tr("رشد‌سالانه‌ماه", "Monthly YoY"),
                                         "MONTHLYYOY",
                                     )}
 
                                     {renderSortableHeader(
-                                        tr("عملکرد ۳ ماهه", "3 months"),
+                                        tr("عملکرد۳ماهه", "3 months"),
                                         "THREEMONTH",
                                     )}
 
                                     {renderSortableHeader(
-                                        tr("عملکرد ۶ ماهه", "6 months"),
+                                        tr("عملکرد۶ماهه", "6 months"),
                                         "SIXMONTH",
                                     )}
 
                                     {renderSortableHeader(
-                                        tr("از ابتدای سال مالی", "Fiscal YTD"),
+                                        tr("ازابتدای‌سال‌مالی", "Fiscal YTD"),
                                         "YTD",
                                     )}
 
-                                    <th className="whitespace-nowrap px-4 py-3 text-center font-medium">
+                                    <th className="whitespace-nowrap py-3 text-center font-medium">
                                         {tr("داده‌های پایه", "Underlying data")}
+                                    </th>
+                                    <th className="whitespace-nowrap py-3 text-center font-medium">
+                                        {tr("تحلیل‌تاریخی", "Historical analysis")}
                                     </th>
                                 </tr>
                             </thead>
@@ -857,7 +850,7 @@ const aggregateScopeName = query.search
                                 {loading && (
                                     <tr>
                                         <td
-                                            colSpan={10}
+                                            colSpan={11}
                                             className="h-40 text-center text-muted-foreground"
                                         >
                                             <span
@@ -876,7 +869,7 @@ const aggregateScopeName = query.search
                                 {!loading && items.length === 0 && (
                                     <tr>
                                         <td
-                                            colSpan={10}
+                                            colSpan={11}
                                             className="h-40 text-center text-muted-foreground"
                                         >
                                             {tr(
@@ -898,36 +891,23 @@ const aggregateScopeName = query.search
                                                 key={item.companyId}
                                                 className="border-b transition-colors last:border-b-0 hover:bg-muted/30"
                                             >
-                                                <td className="px-3 py-4 text-center text-muted-foreground">
+                                                <td className="py-4 text-center text-muted-foreground">
                                                     {formatNumber(
                                                         firstItem + index,
                                                     )}
                                                 </td>
-                                                <td className="whitespace-nowrap px-4 py-4 text-center font-bold">
-                                                    {item.isLocked                                                     
-                                                        ? (item.symbol || "—")                                                         
-                                                        : (<button type="button"                                                        
-                                                                   onClick={() =>                                                                   
-                                                                      setHistoryCompany({companyId: item.companyId,                                                                      
-                                                                                         symbol: item.symbol,                                                                                          
-                                                                                         view: "performance",                                                                                         
-                                                                                        })                                                                                        
-                                                                           }                                                                            
-                                                                   className="text-primary hover:underline"                                                                   
-                                                                   title={tr("مشاهده تاریخچه ماهانه", "View monthly history",)}>                                                      
-                                                               {item.symbol || "—"}                                                                
-                                                          </button>)                                                          
-                                                   }
+                                                <td className="whitespace-nowrap py-4 text-center font-bold">
+                                                    {item.symbol || "—"}
                                                 </td>
-                                                <td className="min-w-44 px-4 py-4">
+                                                <td className="min-w-32 py-4">
                                                     {item.companyName || "—"}
                                                 </td>
-                                                <td dir="ltr" className="whitespace-nowrap px-4 py-4 text-center tabular-nums">
+                                                <td dir="ltr" className="whitespace-nowrap py-4 text-center tabular-nums">
                                                     {formatPeriod(snapshot?.periodEndDate, )}
                                                 </td>
                                                 {item.isLocked                                                 
                                                    ? (
-                                                       <td colSpan={5} className="px-4 py-4 text-center">
+                                                       <td colSpan={5} className="py-4 text-center">
                                                           <span className="text-xs text-muted-foreground">
                                                              {tr("نیازمند دسترسی اشتراک", "Subscription required",)}
                                                           </span>
@@ -935,25 +915,25 @@ const aggregateScopeName = query.search
                                                      )                                                      
                                                    : (                                                   
                                                        <>
-                                                      <td dir="ltr" className="whitespace-nowrap px-4 py-4 text-center font-medium tabular-nums">
+                                                      <td dir="ltr" className="whitespace-nowrap py-4 text-center font-medium tabular-nums">
                                                          {formatNumber(snapshot?.currentValue,)}
                                                       </td>
-                                                      <td className="px-4 py-4 text-center">
+                                                      <td className="py-4 text-center">
                                                          {renderPercent(snapshot?.monthlyYoYGrowthPercent,)}
                                                       </td>
-                                                      <td className="px-4 py-4 text-center">
+                                                      <td className="py-4 text-center">
                                                          {renderPercent(snapshot?.threeMonthGrowthPercent,)}
                                                       </td>
-                                                      <td className="px-4 py-4 text-center">
+                                                      <td className="py-4 text-center">
                                                          {renderPercent(snapshot?.sixMonthGrowthPercent,)}
                                                       </td>
-                                                      <td className="px-4 py-4 text-center">
+                                                      <td className="py-4 text-center">
                                                          {renderPercent(snapshot?.yearToDateGrowthPercent,)}
                                                       </td>
                                                       </>
                                                       )                                                    
                                                 }
-                                                <td className="whitespace-nowrap px-4 py-4 text-center">                                                
+                                                <td className="whitespace-nowrap py-4 text-center">                                                
                                                    {item.isLocked                                                    
                                                       ? (                                                   
                                                           <span title={tr("نیازمند دسترسی اشتراک", "Subscription required",)}>                                                     
@@ -976,6 +956,44 @@ const aggregateScopeName = query.search
                                                           </button>                                                          
                                                         )                                                        
                                                   }                                                  
+                                                </td>
+                                                <td className="whitespace-nowrap px-2 py-4 text-center">
+                                                    {item.isLocked ? (
+                                                        <span>🔒</span>
+                                                    ) : snapshot ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setAnalysisCompany({
+                                                                    symbol: item.symbol,
+                                                                    snapshot,
+                                                                })
+                                                            }
+                                                            className="inline-flex items-center justify-center rounded-md p-2 text-primary hover:bg-muted"
+                                                            title={tr("تحلیل تاریخی", "Historical analysis")}
+                                                            aria-label={tr("تحلیل تاریخی", "Historical analysis")}
+                                                        >
+                                                            <svg
+                                                                width="20"
+                                                                height="20"
+                                                                viewBox="0 0 24 24"
+                                                                fill="none"
+                                                                stroke="currentColor"
+                                                                strokeWidth="1.7"
+                                                                strokeLinecap="round"
+                                                                strokeLinejoin="round"
+                                                                aria-hidden="true"
+                                                            >
+                                                                <path d="M3 3v18h18" />
+                                                                <path d="M7 16v-3" />
+                                                                <path d="M12 16v-6" />
+                                                                <path d="M17 16v-9" />
+                                                                <path d="m7 9 5-4 5 1 4-4" />
+                                                            </svg>
+                                                        </button>
+                                                    ) : (
+                                                        "—"
+                                                    )}                                                    
                                                 </td>
                                             </tr>
                                         );
@@ -1066,17 +1084,26 @@ const aggregateScopeName = query.search
                 </div>
             )}
 
-            {historyCompany && (
-    <PerformanceHistory
-        key={`${mode}-${historyCompany.companyId}`}
-        mode={mode}
-        companyId={historyCompany.companyId}
-        symbol={historyCompany.symbol}
-        onClose={() => setHistoryCompany(null)}
-    />
-)}
-
-{/* Metric explanation */}
+            {historyCompany && (            
+               <PerformanceHistory               
+                  key={`${mode}-${historyCompany.companyId}-${historyCompany.view}`}
+                  mode={mode}
+                  companyId={historyCompany.companyId}                                
+                  symbol={historyCompany.symbol}                                
+                  view={historyCompany.view}                                
+                  onClose={() => setHistoryCompany(null)}/>                  
+                               )                               
+            }
+            {analysisCompany && (            
+               <PerformanceAnalysis                
+                    mode={mode}
+                    symbol={analysisCompany.symbol}
+                    snapshot={analysisCompany.snapshot}
+                    onClose={() => setAnalysisCompany(null)}/>                                 
+                                )
+                                
+            }
+            {/* Metric explanation */}
 
             <div className="rounded-lg border bg-muted/20 p-4 text-xs leading-6 text-muted-foreground">
                 <p>

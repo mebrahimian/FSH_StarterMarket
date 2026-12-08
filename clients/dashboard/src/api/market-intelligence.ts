@@ -1211,6 +1211,8 @@ export type PerformanceHistoryResponse = {
     isLocked: boolean;
     hasLatestAccess: boolean;
     items: PerformanceSnapshot[];
+    marketData: PerformanceMarketData | null;
+
 };
 
 export type PerformanceSortBy =
@@ -1326,4 +1328,13 @@ export function getIndustries(
         : "/api/v1/marketintelligence/reference/industries";
 
     return apiFetch<IndustryReference[]>(url);
+};
+
+export type PerformanceMarketData = {
+    closingPrice: number | null;
+    priceDate: string | null;
+    eps: number | null;
+    pe: number | null;
+    sectorPe: number | null;
+    valuationDate: string | null;
 };

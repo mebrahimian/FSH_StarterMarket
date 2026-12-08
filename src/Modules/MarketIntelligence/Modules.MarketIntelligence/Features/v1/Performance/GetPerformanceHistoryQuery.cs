@@ -20,6 +20,16 @@ public sealed record PerformanceHistoryResponse
 
     public bool HasLatestAccess { get; init; }
 
+    public PerformanceMarketDataDto? MarketData { get; init; }
+
     public IReadOnlyList<PerformanceSnapshotDto> Items
     { get; init; } = [];
 }
+
+public sealed record PerformanceMarketDataDto(
+    long? ClosingPrice,
+    DateOnly? PriceDate,
+    decimal? Eps,
+    decimal? Pe,
+    decimal? SectorPe,
+    DateOnly? ValuationDate);
