@@ -47,6 +47,7 @@ public static class OptionsBuilderExtensions
                 {
                     e.MigrationsAssembly(migrationsAssembly);
                     e.EnableRetryOnFailure();
+                    e.CommandTimeout(180);
                 });
                 break;
 

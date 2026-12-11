@@ -222,7 +222,7 @@ public sealed class MonthlyActivityType2Processor(
                             x.Symbol == disclosure.Symbol &&
                             x.PeriodEndDate == periodEndToDate,
                         cancellationToken);
-
+            var capital = MonthlyActivityCapitalExtractor.Extract(html);
             if (existingSummary is null)
             {
                 var summary =
@@ -244,7 +244,9 @@ public sealed class MonthlyActivityType2Processor(
                         publishDateTime: disclosure.PublishDateTime,
                         disclosureId: disclosure.Id,
                         tracingNo: disclosure.TracingNo);
-
+                summary.UpdateCapital(
+                    capital.RegisteredCapitalMillionRial,
+                    capital.UnregisteredCapitalMillionRial);
                 await dbContext.MonthlyActivitySummaries
                     .AddAsync(
                         summary,
@@ -274,6 +276,9 @@ public sealed class MonthlyActivityType2Processor(
                     publishDateTime: disclosure.PublishDateTime,
                     disclosureId: disclosure.Id,
                     tracingNo: disclosure.TracingNo);
+                existingSummary.UpdateCapital(
+                    capital.RegisteredCapitalMillionRial,
+                    capital.UnregisteredCapitalMillionRial);
             }
 
             disclosure.SalesParseStatus = DisclosureParseStatus.Success;

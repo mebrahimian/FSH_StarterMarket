@@ -61,6 +61,8 @@ public sealed class MonthlyActivitySummary :
     public string? YearEndDate { get; private set; }
 
     public byte? Rt { get; private set; }
+    public decimal? RegisteredCapitalMillionRial { get; private set; }
+    public decimal? UnregisteredCapitalMillionRial { get; private set; }
 
     public decimal? PeriodAmount { get; private set; }
 
@@ -85,7 +87,20 @@ public sealed class MonthlyActivitySummary :
     public DateTime? PublishDateTime { get; private set; }
 
     public DateTime? ParsedAt { get; private set; }
-    
+
+    public void UpdateCapital(
+    decimal? registeredCapitalMillionRial,
+    decimal? unregisteredCapitalMillionRial)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(
+            registeredCapitalMillionRial.GetValueOrDefault());
+
+        ArgumentOutOfRangeException.ThrowIfNegative(
+            unregisteredCapitalMillionRial.GetValueOrDefault());
+
+        RegisteredCapitalMillionRial = registeredCapitalMillionRial;
+        UnregisteredCapitalMillionRial = unregisteredCapitalMillionRial;
+    }
     public void Update(
         int? companyId,
         string? yearEndDate,

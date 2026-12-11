@@ -96,8 +96,10 @@ public sealed class PriceHistoryCollectorService(
                 .ConfigureAwait(false);
 
         List<DailyPrice> entities = history
-           .Select(x => new
-             {
+            .Where(x =>
+               ToLong(x.QTotTran5J) > 0 &&
+               ToLong(x.ZTotTran) > 0)
+            .Select(x => new   {
                Source = x,
                TradeDate = ToDate(x.DEven)
              })
@@ -472,9 +474,9 @@ public sealed class PriceHistoryCollectorService(
 
             long volume = ToLong(item.QTotTran5J ?? 0);
 
-            long value = ToLong(item.QTotCap ?? 0);
+            long no = ToLong(item.ZTotTran ?? 0);
 
-            bool hasTrade = volume != 0 || value != 0;
+            bool hasTrade = volume != 0 || no != 0;
             // -----------------------------
             // SHARE CHANGES
             // فقط وقتی switch روشن باشد

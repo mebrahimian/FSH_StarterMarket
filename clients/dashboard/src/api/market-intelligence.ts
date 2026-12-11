@@ -1095,7 +1095,22 @@ export function getRealMoneyFlowReport(
         },
     );
 }
+export type PortfolioValuationBackfillResponse = {
+    companyId: number;
+    processed: number;
+};
 
+export function backfillPortfolioValuation(
+    companyId: number,
+): Promise<PortfolioValuationBackfillResponse> {
+    return apiFetch<PortfolioValuationBackfillResponse>(
+        `/api/v1/marketintelligence/portfolio-valuation/backfill-test/${companyId}`,
+        {
+            method: "POST",
+            timeoutMs: 300_000,
+        },
+    );
+}
 
 export type HoldingHistoryRebuildResponse = {
     parentCompanyId: number;

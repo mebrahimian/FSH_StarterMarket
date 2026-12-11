@@ -6,6 +6,7 @@ import {
     CalendarClock,    
     RefreshCw,    
 } from "lucide-react";
+import { apiFetch } from "@/lib/api-client";
 import { useNavigate } from "react-router-dom";
 import { CodalOperationsPanel } from "./codal-operations-panel";
 import { cn } from "@/lib/cn";
@@ -35,6 +36,7 @@ import {
     updateCodalIncrementalSchedule,
     queueCodalInsightSymbolBackfill,
     rebuildHoldingHistory,
+    backfillPortfolioValuation,
     backfillTsetmcPrices,
     getCompanyProfiles,
     getBackgroundJobStatuses,
@@ -137,7 +139,6 @@ export function MarketHealthCenterPage() {
     return () => window.clearTimeout(timer);
 }, [backfillSymbol]);
     
-    
     const salesInsightRebuildMutation = useMutation({mutationFn: rebuildMissingSalesPerformanceSnapshots, });
     const companySalesRebuildMutation = useMutation({mutationFn: rebuildCompanySalesPerformanceSnapshots, });
     const salesPerformanceRebuildStatusQuery = useQuery({
@@ -206,6 +207,22 @@ export function MarketHealthCenterPage() {
             );
         },
     });
+    const portfolioValuationBackfillMutation = useMutation({
+    mutationFn: backfillPortfolioValuation,
+
+    onSuccess: (result) => {
+        setBackfillMessage(
+            `تکمیل ارزش‌گذاری با موفقیت انجام شد — ${result.processed.toLocaleString()} رکورد جدید ساخته شد.`,
+        );
+    },
+
+    onError: (error) => {
+        setBackfillMessage(
+            `خطا در تکمیل ارزش‌گذاری: ${error instanceof Error ? error.message : String(error)}`,
+        );
+    },
+});
+
     const holdingHistoryRebuildMutation = useMutation({
         mutationFn: rebuildHoldingHistory,
 
@@ -465,6 +482,22 @@ const handleRunCompanySalesRebuild = () => {
 };
 const canRebuildHoldingHistory =
     selectedBackfillCompany?.monthlyReportingType === 2;
+
+const handleRunPortfolioValuationBackfill = () => {
+    if (
+        !selectedBackfillCompany ||
+        !canRebuildHoldingHistory ||
+        portfolioValuationBackfillMutation.isPending
+    ) {
+        return;
+    }
+
+    setBackfillMessage("");
+
+    portfolioValuationBackfillMutation.mutate(
+        selectedBackfillCompany.companyId,
+    );
+};
 
 const handleRunHoldingHistoryRebuild = () => {
     if (
@@ -991,7 +1024,8 @@ const rule0Issues: DataQualityIssue[] =
                 subtitle={tMarket("healthCenter.subtitle")}
                 actions={                    
                     <div className="-mt-5 flex w-full max-w-[600px] min-w-0 flex-col items-start gap-2 self-start">
-                        <CodalOperationsPanel />
+                    
+                    <CodalOperationsPanel />
                         <div className="mt-2 grid w-full min-w-0 grid-cols-2 gap-1 
                                         sm:grid-cols-4 [&>button]:min-w-0 [&>button]:h-auto 
                                         [&>button]:min-h-9 [&>button]:whitespace-normal 
@@ -1989,9 +2023,27 @@ const rule0Issues: DataQualityIssue[] =
                             inputClass="h-8 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-3 text-sm outline-none"
                             placeholder={tMarket("healthCenter.backfill.toDate")}
                         />
-                    </label>
+                    </label>                    
+                                 
+                   <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() =>
+                            void handleQueueAllBackfills()
+                        }
+                        disabled={bulkBackfillRunning}
+                    >
+                        {bulkBackfillRunning
+                            ? tMarket(
+                                "healthCenter.backfill.bulkRunning",
+                            )
+                            : tMarket(
+                                "healthCenter.backfill.runAll",
+                            )}
+                   </Button> 
+                  
                   </div>
-                  <div className="grid min-w-0 gap-2 sm:grid-cols-3 sm:items-center">
+                  <div className="grid min-w-0 gap-2 sm:grid-cols-2 sm:items-center">
                         <Button
                             type="button"
                             onClick={handleRunBackfill}
@@ -2033,23 +2085,21 @@ const rule0Issues: DataQualityIssue[] =
                                 ? tMarket("healthCenter.backfill.receive")
                                 : tMarket("healthCenter.backfill.runMalekiat")}
                         </Button>
+                        <Button type="button"                        
+                                onClick={handleRunPortfolioValuationBackfill}                                
+                                disabled={                                
+                                   !canRebuildHoldingHistory ||                                   
+                                   portfolioValuationBackfillMutation.isPending ||                                   
+                                   holdingHistoryRebuildMutation.isPending ||                                   
+                                   backfillMutation.isPending ||                                   
+                                   tsetmcBackfillMutation.isPending}                                   
+                                className="whitespace-nowrap">                                
+                             {portfolioValuationBackfillMutation.isPending                             
+                                ? "در حال محاسبه..."                                
+                                : "تکمیل تاریخچه ارزش‌گذاری"}                                
+                        </Button>                        
                   </div>                                        
-                  <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() =>
-                            void handleQueueAllBackfills()
-                        }
-                        disabled={bulkBackfillRunning}
-                    >
-                        {bulkBackfillRunning
-                            ? tMarket(
-                                "healthCenter.backfill.bulkRunning",
-                            )
-                            : tMarket(
-                                "healthCenter.backfill.runAll",
-                            )}
-                    </Button>
+                  
                 </div>
                 {bulkBackfillMessage && (
                     <div className="text-sm text-[var(--color-muted-foreground)]">

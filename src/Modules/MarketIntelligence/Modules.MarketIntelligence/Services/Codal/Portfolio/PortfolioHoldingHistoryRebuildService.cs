@@ -184,9 +184,8 @@ public sealed class PortfolioHoldingHistoryRebuildService(
             foreach (InvestmentPortfolioPosition position in latestPortfolio)
             {
                 PortfolioHoldingAsset? asset = holdingAssets.SingleOrDefault(
-                    x => position.IsListed
-                        ? x.ListedCompanyId == position.ChildCompanyId
-                        : x.UnlistedCompanyId == position.ChildCompanyId);
+                    x => x.ListedCompanyId == position.ChildCompanyId ||
+                    x.UnlistedCompanyId == position.ChildCompanyId);
 
                 if (asset is null)
                 {

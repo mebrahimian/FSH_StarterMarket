@@ -25,6 +25,8 @@ namespace FSH.Modules.MarketIntelligence.Services.Codal;
 public sealed class CodalCollectorService : ICodalCollectorService
 {
     private readonly ICodalClient _codalClient;
+    private readonly HttpClient _httpClient;
+    private readonly CodalRequestGate _requestGate;
     private readonly MarketIntelligenceDbContext _dbContext;
     private readonly IEnumerable<ICodalDisclosureProcessor> _processors;
     private readonly ILogger<CodalCollectorService> _logger;
@@ -45,9 +47,12 @@ public sealed class CodalCollectorService : ICodalCollectorService
         CodalProcessingLogService processingLogService,
         DisclosureInsightPipeline insightPipeline,
         PortfolioHoldingHistoryRebuildService holdingHistoryRebuildService,
-        PortfolioHoldingAssetBootstrapService holdingAssetBootstrapService)
+        PortfolioHoldingAssetBootstrapService holdingAssetBootstrapService,
+        CodalRequestGate requestGate)
     {
         _codalClient = codalClient;
+        _httpClient = httpClient;
+        _requestGate = requestGate;
         _dbContext = dbContext;
         _processors = processors;
         _logger = logger;
@@ -317,6 +322,201 @@ public sealed class CodalCollectorService : ICodalCollectorService
         }
       //  await RetryMissingPortfoliosAsync(cancellationToken);
         _logger.LogInformation("Disclosure Reading is completed.");
+    }
+    public async Task BackfillMonthlyCapitalAsync(
+    DateTime fromDate,
+    DateTime toDate,
+    CancellationToken cancellationToken = default)
+    {
+        DateTime startDate = fromDate.Date;
+        DateTime endDateExclusive = toDate.Date.AddDays(1);
+
+        if (startDate >= endDateExclusive)
+        {
+            throw new ArgumentException("Invalid date range.");
+        }
+
+        var latestSummaryIds = await _dbContext
+    .MonthlyActivitySummaries
+    .AsNoTracking()
+    .Where(s => s.CompanyId != null)
+    .GroupBy(s => s.CompanyId)
+    .Select(g => g
+        .OrderByDescending(s => s.PeriodEndDate)
+        .ThenByDescending(s => s.PublishDateTime)
+        .ThenByDescending(s => s.TracingNo)
+        .ThenByDescending(s => s.Id)
+        .Select(s => s.Id)
+        .First())
+    .ToListAsync(cancellationToken);
+
+        var targets = await (
+            from s in _dbContext.MonthlyActivitySummaries.AsNoTracking()
+            join d in _dbContext.Disclosures.AsNoTracking()
+                on s.DisclosureId equals (Guid?)d.Id
+            where latestSummaryIds.Contains(s.Id)
+                && d.Let == 58
+                && s.RegisteredCapitalMillionRial == null
+            orderby d.PublishDateTime, d.TracingNo
+            select new
+            {
+                SummaryId = s.Id,
+                DisclosureId = d.Id,
+                d.TracingNo,
+                d.Symbol,
+                d.Url
+            })
+            .ToListAsync(cancellationToken);
+
+        int processed = 0;
+        int updated = 0;
+        int skipped = 0;
+        int failed = 0;
+
+        foreach (var target in targets)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            processed++;
+
+            Console.WriteLine(
+                $"Capital Backfill {processed}/{targets.Count}, " +
+                $"Symbol={target.Symbol}, " +
+                $"TracingNo={target.TracingNo}");
+
+            if (string.IsNullOrWhiteSpace(target.Url))
+            {
+                skipped++;
+                continue;
+            }
+
+            try
+            {
+                string codalBaseUrl = _configuration["Codal:BaseUrl"]
+                    ?? throw new InvalidOperationException(
+                        "Codal:BaseUrl is not configured.");
+
+                Uri reportUri = Uri.TryCreate(
+                    target.Url,
+                    UriKind.Absolute,
+                    out Uri? absoluteUri)
+                        ? absoluteUri
+                        : new Uri(
+                            new Uri(codalBaseUrl),
+                            target.Url);
+
+                using HttpResponseMessage response =
+                    await _requestGate.ExecuteAsync(
+                        async ct =>
+                        {
+                            using var request =
+                                new HttpRequestMessage(
+                                    HttpMethod.Get,
+                                    reportUri);
+
+                            request.Version = HttpVersion.Version11;
+
+                            request.VersionPolicy =
+                                HttpVersionPolicy.RequestVersionOrLower;
+
+                            HttpResponseMessage result =
+                                await _httpClient.SendAsync(
+                                    request,
+                                    HttpCompletionOption.ResponseHeadersRead,
+                                    ct);
+
+                            if (!result.IsSuccessStatusCode)
+                            {
+                                HttpStatusCode statusCode =
+                                    result.StatusCode;
+
+                                result.Dispose();
+
+                                throw new HttpRequestException(
+                                    $"Codal HTTP {(int)statusCode}",
+                                    null,
+                                    statusCode);
+                            }
+
+                            return result;
+                        },
+                        cancellationToken);
+
+                string html =
+                    await response.Content.ReadAsStringAsync(
+                        cancellationToken);
+
+                var capital =
+                    MonthlyActivityCapitalExtractor.Extract(html);
+
+                decimal? registered =
+                    capital.RegisteredCapitalMillionRial;
+
+                decimal? unregistered =
+                    capital.UnregisteredCapitalMillionRial;
+
+                if (!registered.HasValue &&
+                    !unregistered.HasValue)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                int affected = await _dbContext.MonthlyActivitySummaries
+                    .Where(x =>
+                        x.Id == target.SummaryId &&
+                        x.DisclosureId == target.DisclosureId &&
+                        ((x.RegisteredCapitalMillionRial == null
+                            && registered.HasValue) ||
+                         (x.UnregisteredCapitalMillionRial == null
+                            && unregistered.HasValue)))
+                    .ExecuteUpdateAsync(
+                        setters => setters
+                            .SetProperty(
+                                x => x.RegisteredCapitalMillionRial,
+                                x => x.RegisteredCapitalMillionRial
+                                    ?? registered)
+                            .SetProperty(
+                                x => x.UnregisteredCapitalMillionRial,
+                                x => x.UnregisteredCapitalMillionRial
+                                    ?? unregistered),
+                        cancellationToken);
+
+                if (affected > 0)
+                {
+                    updated++;
+                }
+                else
+                {
+                    skipped++;
+                }
+            }
+            catch (OperationCanceledException)
+                when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (
+                ex is HttpRequestException or
+                IOException or
+                OperationCanceledException or
+                System.Text.RegularExpressions.RegexMatchTimeoutException)
+            {
+                failed++;
+
+                Console.WriteLine(
+                    $"Capital Backfill failed. " +
+                    $"TracingNo={target.TracingNo}, " +
+                    $"Error={ex.Message}");
+            }
+        }
+
+        Console.WriteLine(
+            $"Capital Backfill completed. " +
+            $"Total={targets.Count}, " +
+            $"Updated={updated}, " +
+            $"Skipped={skipped}, " +
+            $"Failed={failed}");
     }
     public async Task ReprocessDisclosuresAsync(
     long[] tracingNos,

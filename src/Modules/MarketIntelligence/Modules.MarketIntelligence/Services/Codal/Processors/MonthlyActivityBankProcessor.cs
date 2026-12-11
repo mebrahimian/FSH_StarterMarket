@@ -380,7 +380,7 @@ public sealed class MonthlyActivityBankProcessor(
                             x.Symbol == symbol &&
                             x.PeriodEndDate == periodEndToDate,
                         cancellationToken);
-
+            var capital = MonthlyActivityCapitalExtractor.Extract(html);
             if (existingSummary is null)
             {
                 var summary =
@@ -415,6 +415,9 @@ public sealed class MonthlyActivityBankProcessor(
                             disclosure.Id,
                         tracingNo:
                             disclosure.TracingNo);
+                summary.UpdateCapital(
+                    capital.RegisteredCapitalMillionRial,
+                    capital.UnregisteredCapitalMillionRial);
 
                 await dbContext.MonthlyActivitySummaries
                     .AddAsync(
@@ -458,6 +461,9 @@ public sealed class MonthlyActivityBankProcessor(
                         disclosure.Id,
                     tracingNo:
                         disclosure.TracingNo);
+                existingSummary.UpdateCapital(
+                    capital.RegisteredCapitalMillionRial,
+                    capital.UnregisteredCapitalMillionRial);
             }
 
             disclosure.SalesParseStatus =

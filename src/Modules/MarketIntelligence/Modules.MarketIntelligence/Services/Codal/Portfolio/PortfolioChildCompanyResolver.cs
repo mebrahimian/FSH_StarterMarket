@@ -209,7 +209,48 @@ public sealed class PortfolioChildCompanyResolver(
                 IsExcluded: false,
                 FSortName: fSortName);
         }
+        // Multiple company identities may belong to the same holding asset.
+        if (companyIds.Length > 1 &&
+            aliases.All(x => x.HoldingAssetId.HasValue))
+        {
+            int[] holdingAssetIds = aliases
+                .Select(x => x.HoldingAssetId!.Value)
+                .Distinct()
+                .ToArray();
 
+            if (holdingAssetIds.Length == 1)
+            {
+                PortfolioHoldingAsset? asset =
+                    await dbContext.PortfolioHoldingAssets
+                        .FirstOrDefaultAsync(
+                            x => x.Id == holdingAssetIds[0],
+                            cancellationToken)
+                        .ConfigureAwait(false);
+
+                if (asset is not null &&
+                    aliases.All(x => x.IsListed
+                        ? asset.ListedCompanyId == x.CompanyId
+                        : asset.UnlistedCompanyId == x.CompanyId) &&
+                    masterCompanyIds.All(id =>
+                        id == asset.ListedCompanyId ||
+                        id == asset.UnlistedCompanyId))
+                {
+                    PortfolioHoldingAssetIdentity identity =
+                        await holdingAssetIdentityResolver
+                            .ResolveAsync(
+                                asset,
+                                cancellationToken)
+                            .ConfigureAwait(false);
+
+                    return new PortfolioChildCompanyResolution(
+                        CompanyId: identity.CompanyId,
+                        HoldingAssetId: asset.Id,
+                        IsListed: identity.IsListed,
+                        IsExcluded: false,
+                        FSortName: fSortName);
+                }
+            }
+        }
         if (companyIds.Length == 1)
         {
             var alias = aliases[0];

@@ -25,7 +25,12 @@ public static class PersianTextNormalizer
         {
             value = "وبیمه دانا";
         }
-
+        // Codal historical publisher symbol alias:
+        // هلد فیروزه -> وفیروزه
+        if (string.Equals(value, "هلد فیروزه", StringComparison.Ordinal))
+        {
+            value = "وفیروزه";
+        }
         return value
             .Replace('أ', 'ا').Replace('إ', 'ا')
             .Replace('۰', '0').Replace('۱', '1').Replace('۲', '2')

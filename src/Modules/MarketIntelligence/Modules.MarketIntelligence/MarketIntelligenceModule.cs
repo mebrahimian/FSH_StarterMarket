@@ -548,6 +548,34 @@ group.MapPost("/codal/capital-increase-backfill-test",
                     MarketIntelligencePermissions
                         .CodalOperations
                         .Execute);
+            group.MapPost("/codal/monthly-capital/backfill",
+                IResult (IJobService jobService) =>
+                {
+                    DateTime fromDate = new(
+                        2020, 3, 20, 0, 0, 0,
+                        DateTimeKind.Unspecified);
+                    DateTime toDate = DateTime.Today;
+                    string jobId = jobService.Enqueue<CodalBackgroundJob>(
+                        job => job.RunMonthlyCapitalBackfillAsync(
+                            fromDate,
+                            toDate,
+                            CancellationToken.None));
+                    return Results.Accepted(
+                        value: new
+                        {
+                            jobId,
+                            fromDate = fromDate.ToString(
+                                "yyyy-MM-dd",
+                                System.Globalization.CultureInfo.InvariantCulture),
+                            toDate = toDate.ToString(
+                                "yyyy-MM-dd",
+                                System.Globalization.CultureInfo.InvariantCulture),
+                            message = "Monthly capital backfill queued."
+                        });
+                })
+                .WithName("QueueMonthlyCapitalBackfill")
+                .WithSummary("Backfills monthly registered and unregistered capital")
+                .RequireAuthorization();
 
             group.MapPost("/codal/historical-rebuild", 
                   IResult (IJobService jobService) =>    {
@@ -1205,7 +1233,8 @@ group.MapPost("/codal/capital-increase-backfill-test",
                     return Results.Ok(new
                     {
                         CompanyId = companyId,
-                        Processed = processed
+                        Processed = processed,
+                        DiagnosticVersion = "Backfill-V3"
                     });
                 })
                 .WithName("BackfillPortfolioValuationTest")

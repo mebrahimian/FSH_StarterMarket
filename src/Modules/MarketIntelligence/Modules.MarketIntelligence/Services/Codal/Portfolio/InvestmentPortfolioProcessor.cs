@@ -397,17 +397,18 @@ public sealed class InvestmentPortfolioProcessor(
             }
         }
 
-        List<InvestmentPortfolioPosition> existing = await dbContext.InvestmentPortfolioPositions
-                            .Where(x =>
-                                   x.ParentCompanyId == parentCompanyId.Value &&
-                                   x.PeriodEndDate == periodEndDate &&
-                                   x.SourceType == sourceType &&
-                                   x.AuditStatus == auditStatus)
-                            .ToListAsync(cancellationToken);
+        List<InvestmentPortfolioPosition> existing = 
+            await dbContext.InvestmentPortfolioPositions
+               .Where(x => x.ParentCompanyId == parentCompanyId.Value &&
+                   (x.DisclosureId == disclosure.Id ||
+                   (x.PeriodEndDate == periodEndDate &&
+                    x.SourceType == sourceType &&
+                    x.AuditStatus == auditStatus)))
+               .ToListAsync(cancellationToken);
 
         DateTime? latestExistingPublishDateTime = existing.Count > 0
-                            ? existing.Max(x => x.PublishDateTime)
-                            : null;
+                     ? existing.Max(x => x.PublishDateTime)
+                     : null;
          
         if (latestExistingPublishDateTime.HasValue &&
             (!disclosure.PublishDateTime.HasValue ||
@@ -1061,32 +1062,54 @@ public sealed class InvestmentPortfolioProcessor(
             if (!position.ChildCompanyId.HasValue)
             {
                 throw new InvalidOperationException(
-                    "ChildCompanyId is missing.");
+                    $"ChildCompanyId is missing. " +
+                    $"ParentSymbol={normalizedParentSymbol}, " +
+                    $"RawCompanyName={position.RawCompanyName}, " +
+                    $"PeriodEndDate={position.PeriodEndDate}");
             }
 
             int childCompanyId = position.ChildCompanyId.Value;
 
-            if (position.IsListed &&
+            bool hasListedAsset =
                 listedAssetLookup.TryGetValue(
                     childCompanyId,
-                    out int listedAssetId))
+                    out int listedAssetId);
+
+            bool hasUnlistedAsset =
+                unlistedAssetLookup.TryGetValue(
+                    childCompanyId,
+                    out int unlistedAssetId);
+
+            if (hasListedAsset &&
+                hasUnlistedAsset &&
+                listedAssetId != unlistedAssetId)
+            {
+                throw new InvalidOperationException(
+                    $"Ambiguous HoldingAsset identity. " +
+                    $"ChildCompanyId={childCompanyId}, " +
+                    $"ListedAssetId={listedAssetId}, " +
+                    $"UnlistedAssetId={unlistedAssetId}, " +
+                    $"RawCompanyName={position.RawCompanyName}, " +
+                    $"PeriodEndDate={position.PeriodEndDate}");
+            }
+
+            if (hasListedAsset)
             {
                 return listedAssetId;
             }
 
-            if (!position.IsListed &&
-                unlistedAssetLookup.TryGetValue(
-                    childCompanyId,
-                    out int unlistedAssetId))
+            if (hasUnlistedAsset)
             {
                 return unlistedAssetId;
             }
 
             throw new InvalidOperationException(
                 $"HoldingAsset not found. " +
+                $"ParentSymbol={normalizedParentSymbol}, " +
                 $"ChildCompanyId={childCompanyId}, " +
                 $"RawCompanyName={position.RawCompanyName}, " +
-                $"IsListed={position.IsListed}");
+                $"IsListed={position.IsListed}, " +
+                $"PeriodEndDate={position.PeriodEndDate}");
         }
 
 

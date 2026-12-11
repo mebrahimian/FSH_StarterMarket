@@ -276,6 +276,102 @@ public sealed class PortfolioValuationSnapshotService(
 
         await dbContext.SaveChangesAsync(cancellationToken);
     }
+    internal async Task<PortfolioValuationSnapshot> RebuildPeriodAsync(
+        int companyId,
+        string periodEndDate,
+        Guid disclosureId,
+        PortfolioValuationAggregate valuation,
+        DateOnly valuationAsOfDate,
+        PortfolioValuationSnapshot? previous,
+        bool isHistorical,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(companyId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(periodEndDate);
+        ArgumentNullException.ThrowIfNull(valuation);
+
+        if (disclosureId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "DisclosureId is required.",
+                nameof(disclosureId));
+        }
+
+        if (dbContext.Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException(
+                "Historical rebuild requires an active transaction.");
+        }
+
+        if (previous is not null &&
+            (previous.CompanyId != companyId ||
+             string.CompareOrdinal(
+                 previous.PeriodEndDate,
+                 periodEndDate) >= 0))
+        {
+            throw new InvalidOperationException(
+                "Invalid previous snapshot.");
+        }
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        var snapshot = await dbContext.PortfolioValuationSnapshots
+            .SingleOrDefaultAsync(
+                x => x.CompanyId == companyId &&
+                     x.PeriodEndDate == periodEndDate,
+                cancellationToken);
+
+        if (snapshot is null)
+        {
+            snapshot = new PortfolioValuationSnapshot
+            {
+                CompanyId = companyId,
+                PeriodEndDate = periodEndDate,
+                CreatedAt = now
+            };
+
+            dbContext.PortfolioValuationSnapshots.Add(snapshot);
+        }
+
+        SetCurrent(
+            snapshot,
+            disclosureId,
+            valuation,
+            valuationAsOfDate,
+            now);
+
+        if (previous is not null)
+        {
+            CopyToPrevious(snapshot, previous);
+        }
+        else
+        {
+            snapshot.PreviousDisclosureId = default;
+            snapshot.PreviousPeriodEndDate = default;
+            snapshot.PreviousRegisteredCapital = default;
+            snapshot.PreviousListedValue = default;
+            snapshot.PreviousUnlistedValue = default;
+            snapshot.PreviousPortfolioValue = default;
+            snapshot.PreviousValuePerShare = default;
+            snapshot.PreviousSharePrice = default;
+            snapshot.PreviousPriceTradeDate = default;
+            snapshot.PreviousPriceToPortfolioValuePercent = default;
+            snapshot.PreviousListedPositionCount = default;
+            snapshot.PreviousPricedPositionCount = default;
+            snapshot.PreviousValuationAsOfDate = default;
+            snapshot.PreviousCalculatedAt = default;
+        }
+
+        snapshot.FrozenAt = isHistorical
+            ? snapshot.FrozenAt ?? now
+            : null;
+
+        snapshot.UpdatedAt = now;
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        return snapshot;
+    }
     private static void SetCurrent(
         PortfolioValuationSnapshot snapshot,
         Guid disclosureId,

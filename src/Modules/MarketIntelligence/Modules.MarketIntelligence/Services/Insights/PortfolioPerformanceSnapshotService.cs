@@ -178,7 +178,15 @@ public sealed class PortfolioPerformanceSnapshotService(
 
             processed++;
         }
+        if (forceRebuild)
+        {
+            var obsoleteSnapshots = existingRows
+                .Where(x => !periodMonths.ContainsKey(x.PeriodEndDate))
+                .ToList();
 
+            dbContext.PortfolioPerformanceSnapshots
+                .RemoveRange(obsoleteSnapshots);
+        }
         // Persist all affected periods together.
 
         await dbContext.SaveChangesAsync(

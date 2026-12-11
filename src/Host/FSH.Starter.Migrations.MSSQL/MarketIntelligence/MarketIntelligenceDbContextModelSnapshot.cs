@@ -62,6 +62,10 @@ namespace FSH.Starter.Migrations.MSSQL.MarketIntelligence
                     b.Property<DateTime?>("PublishDateTime")
                         .HasColumnType("datetime2");
 
+                    b.Property<decimal?>("RegisteredCapitalMillionRial")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
                     b.Property<byte>("Rt")
                         .HasColumnType("tinyint");
 
@@ -72,6 +76,10 @@ namespace FSH.Starter.Migrations.MSSQL.MarketIntelligence
 
                     b.Property<long?>("TracingNo")
                         .HasColumnType("bigint");
+
+                    b.Property<decimal?>("UnregisteredCapitalMillionRial")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
 
                     b.Property<string>("YearEndDate")
                         .HasMaxLength(10)
@@ -2398,6 +2406,205 @@ namespace FSH.Starter.Migrations.MSSQL.MarketIntelligence
                         });
                 });
 
+            modelBuilder.Entity("FSH.Modules.MarketIntelligence.Domain.PortfolioOwnershipMonthlySnapshot", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal?>("AnnualAdjustedChangePercent")
+                        .HasPrecision(28, 8)
+                        .HasColumnType("decimal(28,8)");
+
+                    b.Property<decimal?>("AnnualAdjustedQuantityChange")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<decimal?>("AnnualAdjustmentFactor")
+                        .HasPrecision(28, 12)
+                        .HasColumnType("decimal(28,12)");
+
+                    b.Property<int>("AnnualAdjustmentStatus")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("AnnualOwnershipPercentChange")
+                        .HasPrecision(19, 10)
+                        .HasColumnType("decimal(19,10)");
+
+                    b.Property<decimal?>("AnnualRawChangePercent")
+                        .HasPrecision(28, 8)
+                        .HasColumnType("decimal(28,8)");
+
+                    b.Property<decimal?>("AnnualRawQuantityChange")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<DateTimeOffset>("CalculatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("Continuity")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("CurrentMarketValue")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<decimal?>("CurrentOwnershipPercent")
+                        .HasPrecision(19, 10)
+                        .HasColumnType("decimal(19,10)");
+
+                    b.Property<long?>("CurrentPrice")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateOnly?>("CurrentPriceTradeDate")
+                        .HasColumnType("date");
+
+                    b.Property<decimal>("CurrentQuantity")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<long?>("CurrentTotalShares")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("DisclosureId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool?>("HasAnnualCapitalChange")
+                        .HasColumnType("bit");
+
+                    b.Property<bool?>("HasMonthlyCapitalChange")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("HoldingAssetId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsMinorChange")
+                        .HasColumnType("bit");
+
+                    b.Property<decimal?>("MonthlyAdjustedChangePercent")
+                        .HasPrecision(28, 8)
+                        .HasColumnType("decimal(28,8)");
+
+                    b.Property<decimal?>("MonthlyAdjustedQuantityChange")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<decimal?>("MonthlyAdjustmentFactor")
+                        .HasPrecision(28, 12)
+                        .HasColumnType("decimal(28,12)");
+
+                    b.Property<int>("MonthlyAdjustmentStatus")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("MonthlyOwnershipPercentChange")
+                        .HasPrecision(19, 10)
+                        .HasColumnType("decimal(19,10)");
+
+                    b.Property<decimal?>("MonthlyRawChangePercent")
+                        .HasPrecision(28, 8)
+                        .HasColumnType("decimal(28,8)");
+
+                    b.Property<decimal?>("MonthlyRawQuantityChange")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<int>("MovementType")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ParentCompanyId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("PeriodEndDate")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<decimal?>("PreviousAdjustedPrice")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<decimal?>("PreviousAdjustedQuantity")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<Guid?>("PreviousDisclosureId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal?>("PreviousMarketValue")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<decimal?>("PreviousOwnershipPercent")
+                        .HasPrecision(19, 10)
+                        .HasColumnType("decimal(19,10)");
+
+                    b.Property<string>("PreviousPeriodEndDate")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<long?>("PreviousPrice")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateOnly?>("PreviousPriceTradeDate")
+                        .HasColumnType("date");
+
+                    b.Property<decimal?>("PreviousQuantity")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<long?>("PreviousTotalShares")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal?>("PreviousYearAdjustedPrice")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<decimal?>("PreviousYearAdjustedQuantity")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<Guid?>("PreviousYearDisclosureId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal?>("PreviousYearMarketValue")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<decimal?>("PreviousYearOwnershipPercent")
+                        .HasPrecision(19, 10)
+                        .HasColumnType("decimal(19,10)");
+
+                    b.Property<string>("PreviousYearPeriodEndDate")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<long?>("PreviousYearPrice")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateOnly?>("PreviousYearPriceTradeDate")
+                        .HasColumnType("date");
+
+                    b.Property<decimal?>("PreviousYearQuantity")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<long?>("PreviousYearTotalShares")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HoldingAssetId", "PeriodEndDate", "ParentCompanyId");
+
+                    b.HasIndex("ParentCompanyId", "PeriodEndDate", "HoldingAssetId")
+                        .IsUnique();
+
+                    b.HasIndex("PeriodEndDate", "HoldingAssetId", "ParentCompanyId");
+
+                    b.ToTable("PortfolioOwnershipMonthlySnapshots", "marketintelligence");
+                });
+
             modelBuilder.Entity("FSH.Modules.MarketIntelligence.Domain.TsetmcInstrument", b =>
                 {
                     b.Property<int>("Id")
@@ -3018,6 +3225,15 @@ namespace FSH.Starter.Migrations.MSSQL.MarketIntelligence
                         .WithMany()
                         .HasForeignKey("HoldingAssetId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("FSH.Modules.MarketIntelligence.Domain.PortfolioOwnershipMonthlySnapshot", b =>
+                {
+                    b.HasOne("FSH.Modules.MarketIntelligence.Domain.PortfolioHoldingAsset", null)
+                        .WithMany()
+                        .HasForeignKey("HoldingAssetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Modules.MarketIntelligence.Domain.CapitalIncreaseEvent", b =>

@@ -29,6 +29,13 @@ public sealed class MonthlyActivitySummaryConfiguration :
         builder.Property(x => x.YearToDateAmount)
             .HasPrecision(18, 2);
 
+        builder.Property(x => x.RegisteredCapitalMillionRial)
+            .HasPrecision(28, 6)
+            .IsRequired(false);
+        builder.Property(x => x.UnregisteredCapitalMillionRial)
+            .HasPrecision(28, 6)
+            .IsRequired(false);
+
         builder.Property(x => x.Rt)
             .IsRequired();
 

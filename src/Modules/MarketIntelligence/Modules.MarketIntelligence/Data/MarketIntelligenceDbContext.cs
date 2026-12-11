@@ -41,6 +41,7 @@ public sealed class MarketIntelligenceDbContext : BaseDbContext
     public DbSet<Industry> Industries => Set<Industry>();
     public DbSet<PortfolioHoldingAsset> PortfolioHoldingAssets => Set<PortfolioHoldingAsset>();
     public DbSet<InvestmentPortfolioHoldingPeriod> InvestmentPortfolioHoldingPeriods => Set<InvestmentPortfolioHoldingPeriod>();
+    public DbSet<PortfolioOwnershipMonthlySnapshot>PortfolioOwnershipMonthlySnapshots => Set<PortfolioOwnershipMonthlySnapshot>();
     public DbSet<ExternalSourceSetting> ExternalSourceSettings => Set<ExternalSourceSetting>();
     public DbSet<TsetmcInstrument> TsetmcInstruments => Set<TsetmcInstrument>();
     public DbSet<DailyPrice> DailyPrices => Set<DailyPrice>();

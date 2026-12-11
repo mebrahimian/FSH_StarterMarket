@@ -129,6 +129,17 @@ public sealed class CodalBackgroundJob(
                 frozenToDate,
                 true, CancellationToken.None);
     }
+    [AutomaticRetry(Attempts = 0)]
+    public async Task RunMonthlyCapitalBackfillAsync(
+        DateTime fromDate,
+        DateTime toDate,
+        CancellationToken cancellationToken)
+    {
+        await collectorService.BackfillMonthlyCapitalAsync(
+            fromDate,
+            toDate,
+            cancellationToken);
+    }
     [AutomaticRetry(Attempts = 0)]   
     public async Task RunParsePendingAsync(
     CancellationToken cancellationToken)

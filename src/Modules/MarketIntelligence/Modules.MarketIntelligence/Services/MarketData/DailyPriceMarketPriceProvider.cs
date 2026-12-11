@@ -19,11 +19,25 @@ public sealed class DailyPriceMarketPriceProvider(
             null,
             cancellationToken);
     }
-    public async Task<IReadOnlyDictionary<int, MarketPriceSnapshot>>
+    
+    public Task<IReadOnlyDictionary<int, MarketPriceSnapshot>>
     GetPricesAsOfAsync(
         IReadOnlyCollection<int> companyIds,
         DateOnly? asOfDate,
         CancellationToken cancellationToken = default)
+    {
+        return GetPricesAsOfAsync(
+            companyIds,
+            asOfDate,
+            false,
+            cancellationToken);
+    }
+    public async Task<IReadOnlyDictionary<int, MarketPriceSnapshot>>
+        GetPricesAsOfAsync(
+            IReadOnlyCollection<int> companyIds,
+            DateOnly? asOfDate,
+            bool requireValidTrade,
+            CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(companyIds);
 
@@ -114,9 +128,12 @@ public sealed class DailyPriceMarketPriceProvider(
         var latestPrices =
             await dbContext.DailyPrices
                 .AsNoTracking()
-                .Where(price => instrumentIds.Contains(price.InstrumentId) &&
-                    (!asOfDate.HasValue ||
-                    price.TradeDate <= asOfDate.Value))
+                .Where(price =>
+                     instrumentIds.Contains(price.InstrumentId) &&
+                     (!asOfDate.HasValue ||
+                     price.TradeDate <= asOfDate.Value) &&
+                     (!requireValidTrade ||
+                     (price.Volume > 0 && price.ClosingPrice > 0)))
                 .GroupBy(price => price.InstrumentId)
                 .Select(group =>
                     group
