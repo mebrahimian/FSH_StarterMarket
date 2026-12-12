@@ -13,85 +13,46 @@ public sealed class PortfolioHoldingAssetIdentityResolver(
     {
         ArgumentNullException.ThrowIfNull(asset);
 
-        if (asset.ListedCompanyId.HasValue &&
-            !asset.UnlistedCompanyId.HasValue)
+        if (asset.ListedCompanyId is int listedCompanyId)
         {
-            return new PortfolioHoldingAssetIdentity(
-                asset.ListedCompanyId.Value,
-                true);
-        }
-
-        if (!asset.ListedCompanyId.HasValue &&
-            asset.UnlistedCompanyId.HasValue)
-        {
-            return new PortfolioHoldingAssetIdentity(
-                asset.UnlistedCompanyId.Value,
-                false);
-        }
-
-        if (!asset.ListedCompanyId.HasValue ||
-            !asset.UnlistedCompanyId.HasValue)
-        {
-            throw new InvalidOperationException(
-                $"HoldingAsset {asset.Id} has no company identity.");
-        }
-
-        var listedCompany =
-            await dbContext.CompanyMaster
-                .AsNoTracking()
-                .FirstOrDefaultAsync(
-                    x =>
-                        x.CompanyId ==
-                        asset.ListedCompanyId.Value,
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-        if (listedCompany is null ||
-            string.IsNullOrWhiteSpace(listedCompany.Symbol))
-        {
-            return new PortfolioHoldingAssetIdentity(
-                asset.UnlistedCompanyId.Value,
-                false);
-        }
-
-        int? instrumentId =
-            await dbContext.TsetmcInstruments
-                .AsNoTracking()
-                .Where(x =>
-                    x.Symbol == listedCompany.Symbol)
-                .Select(x => (int?)x.Id)
-                .FirstOrDefaultAsync(cancellationToken)
-                .ConfigureAwait(false);
-
-        if (!instrumentId.HasValue)
-        {
-            return new PortfolioHoldingAssetIdentity(
-                asset.UnlistedCompanyId.Value,
-                false);
-        }
-
-        DateOnly cutoff =
-            DateOnly.FromDateTime(
-                DateTime.UtcNow.Date.AddYears(-1));
-
-        bool hasRecentRealTrade =
-            await dbContext.DailyPrices
+            bool isListed = await dbContext.CompanyMaster
                 .AsNoTracking()
                 .AnyAsync(
                     x =>
-                        x.InstrumentId == instrumentId.Value &&
-                        x.TradeDate >= cutoff &&
-                        x.Volume > 0,
+                        x.CompanyId == listedCompanyId &&
+                        x.IsListed,
                     cancellationToken)
                 .ConfigureAwait(false);
 
-        return hasRecentRealTrade
-            ? new PortfolioHoldingAssetIdentity(
-                asset.ListedCompanyId.Value,
-                true)
-            : new PortfolioHoldingAssetIdentity(
-                asset.UnlistedCompanyId.Value,
-                false);
+            if (isListed)
+            {
+                return new PortfolioHoldingAssetIdentity(
+                    listedCompanyId,
+                    true);
+            }
+        }
+
+        if (asset.UnlistedCompanyId is int unlistedCompanyId)
+        {
+            bool isUnlisted = await dbContext.CompanyMaster
+                .AsNoTracking()
+                .AnyAsync(
+                    x =>
+                        x.CompanyId == unlistedCompanyId &&
+                        !x.IsListed,
+                    cancellationToken)
+                .ConfigureAwait(false);
+
+            if (isUnlisted)
+            {
+                return new PortfolioHoldingAssetIdentity(
+                    unlistedCompanyId,
+                    false);
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"HoldingAsset {asset.Id} has no valid company identity.");
     }
 }
 

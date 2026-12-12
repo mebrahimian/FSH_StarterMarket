@@ -47,8 +47,14 @@ public sealed class PortfolioHoldingAsset :
 
     public void LinkUnlistedCompany(int companyId)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(
-            companyId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(companyId);
+
+        if (UnlistedCompanyId.HasValue &&
+            UnlistedCompanyId.Value != companyId)
+        {
+            throw new InvalidOperationException(
+                $"HoldingAsset {Id} already has another unlisted company identity.");
+        }
 
         UnlistedCompanyId = companyId;
     }
@@ -57,11 +63,15 @@ public sealed class PortfolioHoldingAsset :
         int companyId,
         string symbol)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(
-            companyId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(companyId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(symbol);
 
-        ArgumentException.ThrowIfNullOrWhiteSpace(
-            symbol);
+        if (ListedCompanyId.HasValue &&
+            ListedCompanyId.Value != companyId)
+        {
+            throw new InvalidOperationException(
+                $"HoldingAsset {Id} already has another listed company identity.");
+        }
 
         ListedCompanyId = companyId;
         Symbol = symbol.Trim();

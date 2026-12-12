@@ -41,6 +41,13 @@ public sealed class PortfolioOwnershipMonthlySnapshotConfiguration :
         builder.Property(x => x.PreviousYearQuantity)
             .HasPrecision(28, 6);
 
+        // Registered and unregistered capital
+        builder.Property(x => x.CurrentRegisteredCapitalMillionRial)
+            .HasPrecision(28, 6);
+
+        builder.Property(x => x.CurrentUnregisteredCapitalMillionRial)
+            .HasPrecision(28, 6);
+
         // Ownership percentages
 
         builder.Property(x => x.CurrentOwnershipPercent)

@@ -2465,8 +2465,16 @@ namespace FSH.Starter.Migrations.MSSQL.MarketIntelligence
                         .HasPrecision(28, 6)
                         .HasColumnType("decimal(28,6)");
 
+                    b.Property<decimal?>("CurrentRegisteredCapitalMillionRial")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
                     b.Property<long?>("CurrentTotalShares")
                         .HasColumnType("bigint");
+
+                    b.Property<decimal?>("CurrentUnregisteredCapitalMillionRial")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
 
                     b.Property<Guid>("DisclosureId")
                         .HasColumnType("uniqueidentifier");

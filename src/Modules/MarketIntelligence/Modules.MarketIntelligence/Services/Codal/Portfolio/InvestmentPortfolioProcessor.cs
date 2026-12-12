@@ -8,6 +8,7 @@ using FSH.Modules.MarketIntelligence.Services.Codal.Processors;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System.Globalization;
+using FSH.Modules.MarketIntelligence.Services.PortfolioOwnership;
 
 namespace FSH.Modules.MarketIntelligence.Services.Codal.Portfolio;
 
@@ -16,7 +17,8 @@ public sealed class InvestmentPortfolioProcessor(
     MarketIntelligenceDbContext dbContext,
     ILogger<InvestmentPortfolioProcessor> logger,
     IPortfolioChildCompanyResolver childCompanyResolver,
-    CalculationChangeService calculationChangeService)
+    CalculationChangeService calculationChangeService,
+    PortfolioOwnershipMonthlyRebuildService ownershipRebuildService)
     : ICodalDisclosureProcessor
 {
     public bool CanProcess(Disclosure disclosure)
@@ -581,14 +583,22 @@ public sealed class InvestmentPortfolioProcessor(
                             periodEndDate,
                             cancellationToken);
 
-                    await TryApplyHoldingEntryExitAsync(
-                        disclosure.Symbol,
-                        previousPortfolio,
-                        entities,
-                        periodEndDate,
-                        cancellationToken);
+                    bool holdingHistoryUpdated =
+                       await TryApplyHoldingEntryExitAsync(
+                           disclosure.Symbol,
+                           previousPortfolio,
+                           entities,
+                           periodEndDate,
+                           cancellationToken);
 
                     await dbContext.SaveChangesAsync(cancellationToken);
+
+                    if (holdingHistoryUpdated)
+                    {
+                        await ownershipRebuildService.RefreshLockedAsync(
+                            parentCompanyId.Value,
+                            cancellationToken);
+                    }
 
                     await calculationChangeService.MarkChangedAsync(
                         parentCompanyId.Value,
@@ -969,12 +979,12 @@ public sealed class InvestmentPortfolioProcessor(
                     previousPeriodEndDate)
             .ToListAsync(cancellationToken);
     }
-    private async Task TryApplyHoldingEntryExitAsync(
-        string parentSymbol,
-        IReadOnlyList<InvestmentPortfolioPosition> previousPortfolio,
-        IReadOnlyList<InvestmentPortfolioPosition> currentPortfolio,
-        string currentPeriodEndDate,
-        CancellationToken cancellationToken)
+    private async Task<bool> TryApplyHoldingEntryExitAsync(
+    string parentSymbol,
+    IReadOnlyList<InvestmentPortfolioPosition> previousPortfolio,
+    IReadOnlyList<InvestmentPortfolioPosition> currentPortfolio,
+    string currentPeriodEndDate,
+    CancellationToken cancellationToken)
     {
         var unresolvedPosition = previousPortfolio
             .Concat(currentPortfolio)
@@ -996,7 +1006,7 @@ public sealed class InvestmentPortfolioProcessor(
                     unresolvedPosition.RawCompanyName,
                     unresolvedPosition.PeriodEndDate);
 
-            return;
+            return false;
         }
 
         await ApplyHoldingEntryExitAsync(
@@ -1005,6 +1015,8 @@ public sealed class InvestmentPortfolioProcessor(
             currentPortfolio,
             currentPeriodEndDate,
             cancellationToken);
+
+        return true;
     }
 
 

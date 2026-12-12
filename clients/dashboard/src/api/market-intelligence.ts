@@ -1353,3 +1353,21 @@ export type PerformanceMarketData = {
     sectorPe: number | null;
     valuationDate: string | null;
 };
+export function rebuildOwnershipMonthly(
+    parentCompanyId: number,
+) {
+    return apiFetch<{
+        parentCompanyId: number;
+        processedSnapshots: number;
+        message: string;
+    }>(
+        `/api/v1/marketintelligence/portfolio/ownership-monthly/test?parentCompanyId=${parentCompanyId}`,
+        {
+            method: "POST",
+            timeoutMs: 300_000,
+        },
+    );
+}
+
+
+

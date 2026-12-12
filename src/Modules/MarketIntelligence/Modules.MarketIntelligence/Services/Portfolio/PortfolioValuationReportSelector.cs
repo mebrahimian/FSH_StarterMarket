@@ -14,16 +14,19 @@ public sealed record PortfolioValuationReportRef(
 public static class PortfolioValuationReportSelector
 {
     public static async Task<
-        IReadOnlyList<PortfolioValuationReportRef>> GetReportsAsync(
+    IReadOnlyList<PortfolioValuationReportRef>> GetReportsAsync(
         MarketIntelligenceDbContext dbContext,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? companyId = null)
     {
         ArgumentNullException.ThrowIfNull(dbContext);
 
         var reports = await dbContext.InvestmentPortfolioPositions
             .AsNoTracking()
             .Where(p =>
-                p.SourceType == PortfolioSourceType.MonthlyActivity)
+                p.SourceType == PortfolioSourceType.MonthlyActivity &&
+                (!companyId.HasValue ||
+                p.ParentCompanyId == companyId.Value))
             .Select(p => new
             {
                 CompanyId = p.ParentCompanyId,

@@ -13,7 +13,8 @@ public enum PortfolioOwnershipMovementType
     Increase = 4,
     Decrease = 5,
     FullExit = 6,
-    UnconfirmedEntry = 7
+    UnconfirmedEntry = 7,
+    UnconfirmedChange = 8
 }
 
 public enum PortfolioOwnershipReportContinuity

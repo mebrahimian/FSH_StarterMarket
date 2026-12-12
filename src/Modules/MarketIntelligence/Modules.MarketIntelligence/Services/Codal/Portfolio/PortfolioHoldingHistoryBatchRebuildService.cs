@@ -1,5 +1,4 @@
-﻿
-using FSH.Modules.MarketIntelligence.Data;
+﻿using FSH.Modules.MarketIntelligence.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -30,11 +29,33 @@ public sealed class PortfolioHoldingHistoryBatchRebuildService(
                     ON v.CompanyId = p.ParentCompanyId
                 WHERE p.SourceType = 1
                   AND p.PeriodEndDate >= '1399/01/01'
-                  AND v.MonthlyReportingType = 2                  
+                  AND v.MonthlyReportingType = 2
                 ORDER BY [Value]
                 """)
                 .ToArrayAsync(cancellationToken);
         }
+
+        await RunForCompaniesAsync(
+            companyIds,
+            cancellationToken);
+    }
+
+    public async Task RunForCompaniesAsync(
+        int[] companyIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(companyIds);
+
+        if (companyIds.Any(x => x <= 0))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(companyIds));
+        }
+
+        companyIds = companyIds
+            .Distinct()
+            .OrderBy(x => x)
+            .ToArray();
 
         int succeeded = 0;
         int failed = 0;
@@ -58,11 +79,12 @@ public sealed class PortfolioHoldingHistoryBatchRebuildService(
 
                 processedMonths += months;
                 succeeded++;
+
                 if (logger.IsEnabled(LogLevel.Information))
                     logger.LogInformation(
-                    "Holding history rebuilt. CompanyId={CompanyId}, Months={Months}",
-                    companyId,
-                    months);
+                        "Holding history rebuilt. CompanyId={CompanyId}, Months={Months}",
+                        companyId,
+                        months);
             }
             catch (OperationCanceledException)
                 when (cancellationToken.IsCancellationRequested)
@@ -70,7 +92,7 @@ public sealed class PortfolioHoldingHistoryBatchRebuildService(
                 throw;
             }
 
-#pragma warning disable CA1031 // Intentional: isolate failures per company.
+#pragma warning disable CA1031
             catch (Exception ex)
             {
                 failed++;
@@ -81,14 +103,14 @@ public sealed class PortfolioHoldingHistoryBatchRebuildService(
                     companyId);
             }
 #pragma warning restore CA1031
-
         }
+
         if (logger.IsEnabled(LogLevel.Information))
             logger.LogInformation(
-            "Holding history batch completed. Total={Total}, Succeeded={Succeeded}, Failed={Failed}, ProcessedMonths={ProcessedMonths}",
-            companyIds.Length,
-            succeeded,
-            failed,
-            processedMonths);
+                "Holding history batch completed. Total={Total}, Succeeded={Succeeded}, Failed={Failed}, ProcessedMonths={ProcessedMonths}",
+                companyIds.Length,
+                succeeded,
+                failed,
+                processedMonths);
     }
 }

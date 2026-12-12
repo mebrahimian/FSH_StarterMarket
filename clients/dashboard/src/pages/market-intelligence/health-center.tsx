@@ -6,7 +6,6 @@ import {
     CalendarClock,    
     RefreshCw,    
 } from "lucide-react";
-import { apiFetch } from "@/lib/api-client";
 import { useNavigate } from "react-router-dom";
 import { CodalOperationsPanel } from "./codal-operations-panel";
 import { cn } from "@/lib/cn";
@@ -36,6 +35,7 @@ import {
     updateCodalIncrementalSchedule,
     queueCodalInsightSymbolBackfill,
     rebuildHoldingHistory,
+    rebuildOwnershipMonthly,
     backfillPortfolioValuation,
     backfillTsetmcPrices,
     getCompanyProfiles,
@@ -222,7 +222,21 @@ export function MarketHealthCenterPage() {
         );
     },
 });
+    const ownershipMonthlyMutation = useMutation({
+    mutationFn: rebuildOwnershipMonthly,
 
+    onSuccess: (result) => {
+        setBackfillMessage(
+            `محاسبه مالکیت تکمیل شد — ${result.processedSnapshots.toLocaleString()} رکورد.`,
+        );
+    },
+
+    onError: (error) => {
+        setBackfillMessage(
+            `خطا در محاسبه مالکیت: ${error.message}`,
+        );
+    },
+});
     const holdingHistoryRebuildMutation = useMutation({
         mutationFn: rebuildHoldingHistory,
 
@@ -1928,7 +1942,7 @@ const rule0Issues: DataQualityIssue[] =
 
             </section>
             <section className="relative mt-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] px-4 py-7.5 shadow-xs">
-            
+
                 <div className="mb-4">
                     <h2 className="-mt-5 text-base font-semibold text-[var(--color-foreground)]">
                         {tMarket("healthCenter.backfill.description")}
@@ -1936,114 +1950,115 @@ const rule0Issues: DataQualityIssue[] =
                 </div>
 
                 <div className="-mt-3 grid gap-4 lg:grid-cols-2 lg:items-center">
-                  <div className="grid min-w-0 gap-2 sm:grid-cols-3 sm:items-center">
-                    <label>
-                        <div className="relative">
-                            <input
-                                type="text"
-                                value={backfillSymbol}
-                                onFocus={() =>
-                                    setSymbolSuggestionsOpen(true)
-                                }
-                                onChange={(event) => {
-                                    setBackfillSymbol(event.target.value);
-                                    setBackfillInstrumentId(null);
-                                    setSymbolSuggestionsOpen(true);
-                                }}
-                                placeholder={tMarket(
-                                    "healthCenter.backfill.symbolPlaceholder",
-                                )}
-                                className="h-8 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-3 text-sm outline-none transition focus:border-[var(--color-ring)]"
-                            />
-                            {symbolSuggestionsOpen &&
-                             searchText.length >= 2 &&
-                             matchingCompanyProfiles.length > 0 && (
-                            <div className="absolute bottom-full z-50 mb-1 max-h-72 w-full overflow-y-auto rounded-lg border border-blue-900 bg-blue-100 text-red-950 shadow-xl">
-                                {matchingCompanyProfiles.map(
-                                     (profile) => (
-                                       <button
-                                          key={profile.instrumentId}
-                                          type="button"
-                                          className="flex w-full items-center justify-between gap-3 border-b px-3 py-2 text-start text-sm hover:bg-muted"
-                                          onMouseDown={(event) =>
-                                          event.preventDefault()                               }
-                                          onClick={() => {
-                                             setBackfillSymbol(profile.symbol, );
-                                             setBackfillInstrumentId(profile.instrumentId,);
-                                             setSymbolSuggestionsOpen(false,);
-                                }}
-                                       >
-                                <span className="font-semibold">
-                                    {profile.symbol}
-                                </span>
 
-                                <span className="truncate text-xs">
-                                    {profile.companyName ?? ""}
-                                </span>
-                    </button>
-                ),
-            )}
-        </div>
-    )}
-                            
-                        </div>
-                    </label>                    
-                    <label>
-                        <PersianDatePicker
-                            value={backfillFromDate}
-                            onChange={(value) =>
-                                setBackfillFromDate(
-                                    value ?? null,
-                                )
+                    <div className="grid min-w-0 gap-2 sm:grid-cols-3 sm:items-center">
+
+                        <label>
+                            <div className="relative">
+                                <input
+                                    type="text"
+                                    value={backfillSymbol}
+                                    onFocus={() =>
+                                        setSymbolSuggestionsOpen(true)
+                                    }
+                                    onChange={(event) => {
+                                        setBackfillSymbol(event.target.value);
+                                        setBackfillInstrumentId(null);
+                                        setSymbolSuggestionsOpen(true);
+                                    }}
+                                    placeholder={tMarket(
+                                        "healthCenter.backfill.symbolPlaceholder",
+                                    )}
+                                    className="h-8 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-3 text-sm outline-none transition focus:border-[var(--color-ring)]"
+                                />
+
+                                {symbolSuggestionsOpen &&
+                                    searchText.length >= 2 &&
+                                    matchingCompanyProfiles.length > 0 && (
+                                        <div className="absolute bottom-full z-50 mb-1 max-h-72 w-full overflow-y-auto rounded-lg border border-blue-900 bg-blue-100 text-red-950 shadow-xl">
+
+                                            {matchingCompanyProfiles.map((profile) => (
+                                                <button
+                                                    key={profile.instrumentId}
+                                                    type="button"
+                                                    className="flex w-full items-center justify-between gap-3 border-b px-3 py-2 text-start text-sm hover:bg-muted"
+                                                    onMouseDown={(event) =>
+                                                        event.preventDefault()
+                                                    }
+                                                    onClick={() => {
+                                                        setBackfillSymbol(profile.symbol);
+                                                        setBackfillInstrumentId(profile.instrumentId);
+                                                        setSymbolSuggestionsOpen(false);
+                                                    }}
+                                                >
+                                                    <span className="font-semibold">
+                                                        {profile.symbol}
+                                                    </span>
+
+                                                    <span className="truncate text-xs">
+                                                        {profile.companyName ?? ""}
+                                                    </span>
+                                                </button>
+                                            ))}
+
+                                        </div>
+                                    )}
+                            </div>
+                        </label>
+
+                        <label>
+                            <PersianDatePicker
+                                value={backfillFromDate}
+                                onChange={(value) =>
+                                    setBackfillFromDate(value ?? null)
+                                }
+                                calendar={persian}
+                                locale={persianFa}
+                                format="YYYY/MM/DD"
+                                calendarPosition="bottom-right"
+                                containerClassName="w-full"
+                                fixRelativePosition
+                                inputClass="h-8 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-3 text-sm outline-none"
+                                placeholder={tMarket("healthCenter.backfill.fromDate")}
+                            />
+                        </label>
+
+                        <label>
+                            <PersianDatePicker
+                                value={backfillToDate}
+                                onChange={(value) =>
+                                    setBackfillToDate(value ?? null)
+                                }
+                                calendar={persian}
+                                locale={persianFa}
+                                format="YYYY/MM/DD"
+                                calendarPosition="bottom-right"
+                                containerClassName="w-full"
+                                fixRelativePosition
+                                inputClass="h-8 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-3 text-sm outline-none"
+                                placeholder={tMarket("healthCenter.backfill.toDate")}
+                            />
+                        </label>
+
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() =>
+                                void handleQueueAllBackfills()
                             }
-                            calendar={persian}
-                            locale={persianFa}
-                            format="YYYY/MM/DD"
-                            calendarPosition="bottom-right"
-                            containerClassName="w-full"
-                            fixRelativePosition
-                            inputClass="h-8 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-3 text-sm outline-none"
-                            placeholder={tMarket("healthCenter.backfill.fromDate")}
-                        />
-                    </label>
-                    <label>
-                        <PersianDatePicker
-                            value={backfillToDate}
-                            onChange={(value) =>
-                                setBackfillToDate(
-                                    value ?? null,
-                                )
-                            }
-                            calendar={persian}
-                            locale={persianFa}
-                            format="YYYY/MM/DD"
-                            calendarPosition="bottom-right"
-                            containerClassName="w-full"
-                            fixRelativePosition
-                            inputClass="h-8 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-3 text-sm outline-none"
-                            placeholder={tMarket("healthCenter.backfill.toDate")}
-                        />
-                    </label>                    
-                                 
-                   <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() =>
-                            void handleQueueAllBackfills()
-                        }
-                        disabled={bulkBackfillRunning}
-                    >
-                        {bulkBackfillRunning
-                            ? tMarket(
-                                "healthCenter.backfill.bulkRunning",
-                            )
-                            : tMarket(
-                                "healthCenter.backfill.runAll",
-                            )}
-                   </Button> 
-                  
-                  </div>
-                  <div className="grid min-w-0 gap-2 sm:grid-cols-2 sm:items-center">
+                            disabled={bulkBackfillRunning}
+                        >
+                            {bulkBackfillRunning
+                                ? tMarket("healthCenter.backfill.bulkRunning")
+                                : tMarket("healthCenter.backfill.runAll")}
+                        </Button>
+
+                    </div>
+
+                    <div className="grid min-w-0 gap-2 sm:grid-cols-6 sm:items-center">
+
+                        {/* First row */}
+
                         <Button
                             type="button"
                             onClick={handleRunBackfill}
@@ -2053,12 +2068,13 @@ const rule0Issues: DataQualityIssue[] =
                                 backfillToDate === null ||
                                 backfillMutation.isPending
                             }
-                            className="whitespace-nowrap"
+                            className="whitespace-nowrap sm:col-span-3"
                         >
                             {backfillMutation.isPending
                                 ? tMarket("healthCenter.backfill.send")
                                 : tMarket("healthCenter.backfill.runcodal")}
                         </Button>
+
                         <Button
                             type="button"
                             onClick={handleRunTsetmcBackfill}
@@ -2067,50 +2083,77 @@ const rule0Issues: DataQualityIssue[] =
                                 backfillInstrumentId === null ||
                                 tsetmcBackfillMutation.isPending
                             }
-                            className="whitespace-nowrap"
+                            className="whitespace-nowrap sm:col-span-3"
                         >
                             {tsetmcBackfillMutation.isPending
                                 ? tMarket("healthCenter.backfill.receive")
                                 : tMarket("healthCenter.backfill.runtsetmc")}
                         </Button>
+
+                        {/* Second row */}
+
+                        <Button type="button"                           
+                                onClick={() => {                                
+                                   if (!selectedBackfillCompany) return;                                   
+                                   setBackfillMessage("");                                   
+                                   ownershipMonthlyMutation.mutate(                                   
+                                       selectedBackfillCompany.companyId,);                                       
+                                       }}
+                                disabled={                                
+                                    !canRebuildHoldingHistory ||                                
+                                    holdingHistoryRebuildMutation.isPending    }                                
+                                className="whitespace-nowrap sm:col-span-2">  
+                             {holdingHistoryRebuildMutation.isPending
+                                ? tMarket("healthCenter.backfill.receive")
+                                : tMarket("healthCenter.backfill.runTahlilMalekiat")}                                       
+                        </Button>
                         <Button
                             type="button"
                             onClick={handleRunHoldingHistoryRebuild}
-                            disabled={                            
-                               !canRebuildHoldingHistory ||                               
-                               holdingHistoryRebuildMutation.isPending}
-                            className="whitespace-nowrap"
+                            disabled={
+                                !canRebuildHoldingHistory ||
+                                holdingHistoryRebuildMutation.isPending
+                            }
+                            className="whitespace-nowrap sm:col-span-2"
                         >
                             {holdingHistoryRebuildMutation.isPending
                                 ? tMarket("healthCenter.backfill.receive")
                                 : tMarket("healthCenter.backfill.runMalekiat")}
                         </Button>
-                        <Button type="button"                        
-                                onClick={handleRunPortfolioValuationBackfill}                                
-                                disabled={                                
-                                   !canRebuildHoldingHistory ||                                   
-                                   portfolioValuationBackfillMutation.isPending ||                                   
-                                   holdingHistoryRebuildMutation.isPending ||                                   
-                                   backfillMutation.isPending ||                                   
-                                   tsetmcBackfillMutation.isPending}                                   
-                                className="whitespace-nowrap">                                
-                             {portfolioValuationBackfillMutation.isPending                             
-                                ? "در حال محاسبه..."                                
-                                : "تکمیل تاریخچه ارزش‌گذاری"}                                
-                        </Button>                        
-                  </div>                                        
-                  
+
+                        <Button
+                            type="button"
+                            onClick={handleRunPortfolioValuationBackfill}
+                            disabled={
+                                !canRebuildHoldingHistory ||
+                                portfolioValuationBackfillMutation.isPending ||
+                                holdingHistoryRebuildMutation.isPending ||
+                                backfillMutation.isPending ||
+                                tsetmcBackfillMutation.isPending
+                            }
+                            className="whitespace-nowrap sm:col-span-2"
+                        >
+                            {portfolioValuationBackfillMutation.isPending
+                                ? tMarket("healthCenter.backfill.receive")
+                                : tMarket("healthCenter.backfill.runTakmilHistory")}
+                        </Button>
+
+                    </div>
+
                 </div>
+
                 {bulkBackfillMessage && (
                     <div className="text-sm text-[var(--color-muted-foreground)]">
                         {bulkBackfillMessage}
                     </div>
                 )}
+
                 {backfillMessage && (
                     <div className="-mt-0 text-sm text-[var(--color-muted-foreground)]">
                         {backfillMessage}
                     </div>
                 )}
+
             </section>
             <FiscalYearSalesDialog
                 open={isSalesDialogOpen}

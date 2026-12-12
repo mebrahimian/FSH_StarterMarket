@@ -171,6 +171,50 @@ public sealed class PortfolioChildCompanyResolver(
             .Distinct()
             .ToArray();
 
+        if (masterCompanyIds.Length == 1 &&
+            !masterMatches[0].IsListed &&
+            companyIds.Length == 1 &&
+            aliases.All(x =>
+                 x.IsListed &&
+                 x.HoldingAssetId.HasValue))
+        {
+            int[] aliasAssetIds = aliases
+                .Select(x => x.HoldingAssetId!.Value)
+                .Distinct()
+                .ToArray();
+
+            if (aliasAssetIds.Length == 1)
+            {
+                var aliasAsset = await dbContext.PortfolioHoldingAssets
+                    .FirstOrDefaultAsync(
+                        x =>
+                            x.Id == aliasAssetIds[0] &&
+                            x.ListedCompanyId == companyIds[0],
+                        cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (aliasAsset is not null)
+                {
+                    var aliasIdentity =
+                        await holdingAssetIdentityResolver
+                            .ResolveAsync(
+                                aliasAsset,
+                                cancellationToken)
+                            .ConfigureAwait(false);
+
+                    if (aliasIdentity.IsListed &&
+                        aliasIdentity.CompanyId == companyIds[0])
+                    {
+                        return new PortfolioChildCompanyResolution(
+                            CompanyId: aliasIdentity.CompanyId,
+                            HoldingAssetId: aliasAsset.Id,
+                            IsListed: aliasIdentity.IsListed,
+                            IsExcluded: false,
+                            FSortName: fSortName);
+                    }
+                }
+            }
+        }
         if (masterCompanyIds.Length == 1)
         {
             var master = masterMatches[0];
@@ -202,12 +246,133 @@ public sealed class PortfolioChildCompanyResolver(
                     .ConfigureAwait(false);
             }
 
+            var identity = await holdingAssetIdentityResolver
+                .ResolveAsync(asset, cancellationToken)
+                .ConfigureAwait(false);
+
             return new PortfolioChildCompanyResolution(
-                CompanyId: master.CompanyId,
+                CompanyId: identity.CompanyId,
                 HoldingAssetId: asset.Id,
-                IsListed: master.IsListed,
+                IsListed: identity.IsListed,
                 IsExcluded: false,
                 FSortName: fSortName);
+        }
+        // Resolve both listed and unlisted company identities.
+        if (masterCompanyIds.Length == 2)
+        {
+            var listedMatches = masterMatches
+                .Where(x => x.IsListed)
+                .ToList();
+
+            var unlistedMatches = masterMatches
+                .Where(x => !x.IsListed)
+                .ToList();
+
+            if (listedMatches.Count == 1 &&
+                unlistedMatches.Count == 1)
+            {
+                var listed = listedMatches[0];
+                var unlisted = unlistedMatches[0];
+
+                // Both company identities belong to the same holding asset.
+                if (aliases.Any(x =>
+                    x.CompanyId != listed.CompanyId &&
+                    x.CompanyId != unlisted.CompanyId))
+                {
+                    throw new InvalidOperationException(
+                        $"Conflicting aliases for {fSortName}.");
+                }
+
+                int[] assignedAssetIds = aliases
+                    .Where(x => x.HoldingAssetId.HasValue)
+                    .Select(x => x.HoldingAssetId!.Value)
+                    .Distinct()
+                    .ToArray();
+
+                if (assignedAssetIds.Length > 1)
+                {
+                    throw new InvalidOperationException(
+                        $"Multiple alias assets for {fSortName}.");
+                }
+
+                if (assignedAssetIds.Length == 1)
+                {
+                    bool validAsset = await dbContext.PortfolioHoldingAssets
+                        .AnyAsync(
+                            x => x.Id == assignedAssetIds[0] &&
+                                (x.ListedCompanyId == listed.CompanyId ||
+                                 x.UnlistedCompanyId == unlisted.CompanyId),
+                            cancellationToken)
+                        .ConfigureAwait(false);
+
+                    if (!validAsset)
+                    {
+                        throw new InvalidOperationException(
+                            $"Invalid alias asset for {fSortName}.");
+                    }
+                }
+
+                var master = reportedIsListed
+                    ? listed
+                    : unlisted;
+
+                PortfolioHoldingAsset asset =
+                    await ResolveHoldingAssetAsync(
+                        master.CompanyId,
+                        master.IsListed,
+                        master.CompanyName,
+                        master.FSortName,
+                        master.Symbol,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+
+                bool aliasesChanged = false;
+
+                if (aliases.Count == 0)
+                {
+                    var newAlias = new PortfolioCompanyAlias(
+                        companyId: master.CompanyId,
+                        symbol: master.Symbol,
+                        fSortSymbol: master.FSortSymbol,
+                        aliasName: rawCompanyName,
+                        fSortName: fSortName,
+                        isListed: master.IsListed,
+                        holdingAssetId: asset.Id);
+
+                    dbContext.PortfolioCompanyAliases.Add(newAlias);
+
+                    aliasesChanged = true;
+                }
+                else
+                {
+                    foreach (var existingAlias in aliases)
+                    {
+                        if (!existingAlias.HoldingAssetId.HasValue)
+                        {
+                            existingAlias.AssignHoldingAsset(asset.Id);
+
+                            aliasesChanged = true;
+                        }
+                    }
+                }
+
+                if (aliasesChanged)
+                {
+                    await dbContext.SaveChangesAsync(cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                var identity = await holdingAssetIdentityResolver
+                    .ResolveAsync(asset, cancellationToken)
+                    .ConfigureAwait(false);
+
+                return new PortfolioChildCompanyResolution(
+                    CompanyId: identity.CompanyId,
+                    HoldingAssetId: asset.Id,
+                    IsListed: identity.IsListed,
+                    IsExcluded: false,
+                    FSortName: fSortName);
+            }
         }
         // Multiple company identities may belong to the same holding asset.
         if (companyIds.Length > 1 &&
@@ -265,21 +430,7 @@ public sealed class PortfolioChildCompanyResolver(
                         .ConfigureAwait(false);
 
                 if (asset is not null)
-                {
-
-                    bool aliasMatchesAsset = alias.IsListed
-                        ? asset.ListedCompanyId == alias.CompanyId
-                        : asset.UnlistedCompanyId == alias.CompanyId;
-
-                    if (aliasMatchesAsset)
-                    {
-                        return new PortfolioChildCompanyResolution(
-                            CompanyId: alias.CompanyId,
-                            HoldingAssetId: asset.Id,
-                            IsListed: alias.IsListed,
-                            IsExcluded: false,
-                            FSortName: fSortName);
-                    }
+                {                   
 
                     PortfolioHoldingAssetIdentity identity =
                         await holdingAssetIdentityResolver
@@ -322,10 +473,14 @@ public sealed class PortfolioChildCompanyResolver(
                 await dbContext.SaveChangesAsync(cancellationToken)
                     .ConfigureAwait(false);
 
+                var identity = await holdingAssetIdentityResolver
+                    .ResolveAsync(asset, cancellationToken)
+                    .ConfigureAwait(false);
+
                 return new PortfolioChildCompanyResolution(
-                    CompanyId: masterById.CompanyId,
+                    CompanyId: identity.CompanyId,
                     HoldingAssetId: asset.Id,
-                    IsListed: masterById.IsListed,
+                    IsListed: identity.IsListed,
                     IsExcluded: false,
                     FSortName: fSortName);
             }
@@ -484,36 +639,148 @@ public sealed class PortfolioChildCompanyResolver(
     string? symbol,
     CancellationToken cancellationToken)
     {
-        PortfolioHoldingAsset? asset;
+        // CompanyMaster is the canonical identity source.
+        var masterMatches = await dbContext.CompanyMaster
+            .AsNoTracking()
+            .Where(x => x.FSortName == fSortName)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
 
-        if (isListed)
+        var listedCompanies = masterMatches
+            .Where(x => x.IsListed)
+            .GroupBy(x => x.CompanyId)
+            .Select(x => x.First())
+            .ToList();
+
+        var unlistedCompanies = masterMatches
+            .Where(x => !x.IsListed)
+            .GroupBy(x => x.CompanyId)
+            .Select(x => x.First())
+            .ToList();
+
+        // Never guess ambiguous company identities.
+        if (listedCompanies.Count > 1 ||
+            unlistedCompanies.Count > 1)
         {
-            asset = await dbContext.PortfolioHoldingAssets
-                .FirstOrDefaultAsync(
-                    x => x.ListedCompanyId == companyId,
-                    cancellationToken)
-                .ConfigureAwait(false);
+            throw new InvalidOperationException(
+                $"Ambiguous holding asset identity: {fSortName}");
         }
-        else
+
+        var listedCompany = listedCompanies.SingleOrDefault();
+        var unlistedCompany = unlistedCompanies.SingleOrDefault();
+
+        int? listedCompanyId = listedCompany?.CompanyId;
+        int? unlistedCompanyId = unlistedCompany?.CompanyId;
+
+        // Validate the requested canonical identity.
+        if ((isListed && listedCompanyId != companyId) ||
+            (!isListed && unlistedCompanyId != companyId))
         {
-            asset = await dbContext.PortfolioHoldingAssets
-                .FirstOrDefaultAsync(
-                    x => x.UnlistedCompanyId == companyId,
-                    cancellationToken)
-                .ConfigureAwait(false);
+            throw new InvalidOperationException(
+                $"Invalid canonical company identity: {companyId}");
         }
+
+        // Search both identities before creating an asset.
+        var matchingAssets = await dbContext.PortfolioHoldingAssets
+            .Where(x =>
+                (listedCompanyId.HasValue &&
+                 x.ListedCompanyId == listedCompanyId) ||
+                (unlistedCompanyId.HasValue &&
+                 x.UnlistedCompanyId == unlistedCompanyId))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (matchingAssets.Count > 1)
+        {
+            throw new InvalidOperationException(
+                $"Multiple holding assets found for {fSortName}.");
+        }
+
+        PortfolioHoldingAsset? asset =
+            matchingAssets.SingleOrDefault();
 
         if (asset is not null)
         {
+            // Never overwrite an existing conflicting identity.
+            if (listedCompanyId.HasValue &&
+                asset.ListedCompanyId.HasValue &&
+                asset.ListedCompanyId != listedCompanyId)
+            {
+                throw new InvalidOperationException(
+                    $"Conflicting listed identity for asset {asset.Id}.");
+            }
+
+            if (unlistedCompanyId.HasValue &&
+                asset.UnlistedCompanyId.HasValue &&
+                asset.UnlistedCompanyId != unlistedCompanyId)
+            {
+                throw new InvalidOperationException(
+                    $"Conflicting unlisted identity for asset {asset.Id}.");
+            }
+
+            bool changed = false;
+
+            if (listedCompanyId.HasValue &&
+                !asset.ListedCompanyId.HasValue)
+            {
+                string? listedSymbol = listedCompany?.Symbol;
+
+                if (string.IsNullOrWhiteSpace(listedSymbol))
+                {
+                    throw new InvalidOperationException(
+                        $"Missing listed symbol for {fSortName}.");
+                }
+
+                asset.LinkListedCompany(
+                    listedCompanyId.Value,
+                    listedSymbol);
+
+                changed = true;
+            }
+
+            if (unlistedCompanyId.HasValue &&
+                !asset.UnlistedCompanyId.HasValue)
+            {
+                asset.LinkUnlistedCompany(
+                    unlistedCompanyId.Value);
+
+                changed = true;
+            }
+
+            if (changed)
+            {
+                await dbContext.SaveChangesAsync(cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
             return asset;
         }
 
-        asset = new PortfolioHoldingAsset(
-            companyName,
-            fSortName,
-            companyId,
-            isListed,
-            symbol);
+        // Create only one asset for both company identities.
+        if (listedCompanyId.HasValue)
+        {
+            asset = new PortfolioHoldingAsset(
+                listedCompany?.CompanyName ?? companyName,
+                fSortName,
+                listedCompanyId.Value,
+                true,
+                listedCompany?.Symbol ?? symbol);
+
+            if (unlistedCompanyId.HasValue)
+            {
+                asset.LinkUnlistedCompany(
+                    unlistedCompanyId.Value);
+            }
+        }
+        else
+        {
+            asset = new PortfolioHoldingAsset(
+                unlistedCompany?.CompanyName ?? companyName,
+                fSortName,
+                companyId,
+                false,
+                null);
+        }
 
         dbContext.PortfolioHoldingAssets.Add(asset);
 

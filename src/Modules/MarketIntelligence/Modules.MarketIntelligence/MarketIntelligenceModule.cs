@@ -12,6 +12,7 @@ using FSH.Modules.MarketIntelligence.Features.v1.CodalIncrementalSchedule;
 using FSH.Modules.MarketIntelligence.Features.v1.DataQualityIssues;
 using FSH.Modules.MarketIntelligence.Features.v1.Disclosures.SearchDisclosures;
 using FSH.Modules.MarketIntelligence.Features.v1.FiscalYearSales;
+using FSH.Modules.MarketIntelligence.Features.v1.Performance;
 using FSH.Modules.MarketIntelligence.Features.v1.PortfolioMatching;
 using FSH.Modules.MarketIntelligence.Features.v1.PortfolioValuation;
 using FSH.Modules.MarketIntelligence.Features.v1.PortfolioViewer;
@@ -35,6 +36,7 @@ using FSH.Modules.MarketIntelligence.Services.Insights.Jobs;
 using FSH.Modules.MarketIntelligence.Services.Jobs;
 using FSH.Modules.MarketIntelligence.Services.MarketData;
 using FSH.Modules.MarketIntelligence.Services.Portfolio;
+using FSH.Modules.MarketIntelligence.Services.PortfolioOwnership;
 using FSH.Modules.MarketIntelligence.Services.Subscriptions;
 using FSH.Modules.MarketIntelligence.Services.Tsetmc;
 using FSH.Modules.MarketIntelligence.Services.Tsetmc.Jobs;
@@ -49,7 +51,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
-using FSH.Modules.MarketIntelligence.Features.v1.Performance;
 using Modules.MarketIntelligence.Authorization;
 using Modules.MarketIntelligence.Services.Codal.Processors;
 using static FSH.Framework.BuildingBlocks.Shared.Globalization.PersianTextNormalizer;
@@ -146,6 +147,7 @@ namespace FSH.Modules.MarketIntelligence
             builder.Services.AddScoped<PortfolioPerformanceAnalyzer>();
             builder.Services.AddScoped<PortfolioPerformanceSnapshotService>();
             builder.Services.AddScoped<ICalculationTaskHandler, PortfolioPerformanceCalculationHandler>();
+            builder.Services.AddScoped<PortfolioOwnershipMonthlyRebuildService>();
             builder.Services.AddScoped<CalculationTaskExecutor>();
             builder.Services.AddScoped<CalculationWorkProcessor>();
             if (builder.Configuration.GetValue<bool>("MarketIntelligence:Calculations:EnableWorker"))
@@ -1180,24 +1182,47 @@ group.MapPost("/codal/capital-increase-backfill-test",
                     MarketIntelligencePermissions.CodalOperations.Execute);
 
             group.MapPost("/portfolio/holding-history/rebuild-all",
-                (IJobService jobService) =>
-                {
-                    string jobId =
-                        jobService.Enqueue<PortfolioHoldingHistoryBatchRebuildService>(
-                            service => service.RunAsync(CancellationToken.None));
+    (
+        IJobService jobService,
+        [Microsoft.AspNetCore.Mvc.FromBody(
+            EmptyBodyBehavior =
+                Microsoft.AspNetCore.Mvc.ModelBinding
+                    .EmptyBodyBehavior.Allow)]
+        int[]? companyIds = null
+    ) =>
+    {
+        if (companyIds is not null &&
+            (companyIds.Length == 0 ||
+             companyIds.Any(x => x <= 0)))
+        {
+            return Results.BadRequest(new
+            {
+                message = "Invalid company IDs."
+            });
+        }
 
-                    return Results.Accepted(
-                        value: new
-                        {
-                            jobId,
-                            message = "Holding history batch rebuild queued."
-                        });
-                })
-                .WithName("RebuildAllPortfolioHoldingHistories")
-                .WithSummary(
-                    "Queues holding history rebuild for all eligible holding companies")
-                .RequirePermission(
-                    MarketIntelligencePermissions.CodalOperations.Execute);
+        string jobId = companyIds is null
+            ? jobService.Enqueue<PortfolioHoldingHistoryBatchRebuildService>(
+                service => service.RunAsync(
+                    CancellationToken.None))
+            : jobService.Enqueue<PortfolioHoldingHistoryBatchRebuildService>(
+                service => service.RunForCompaniesAsync(
+                    companyIds,
+                    CancellationToken.None));
+
+        return Results.Accepted(
+            value: new
+            {
+                jobId,
+                companyCount = companyIds?.Distinct().Count(),
+                message = "Holding history batch rebuild queued."
+            });
+    })
+    .WithName("RebuildAllPortfolioHoldingHistories")
+    .WithSummary(
+        "Queues holding history rebuild for all eligible or selected holding companies")
+    .RequirePermission(
+        MarketIntelligencePermissions.CodalOperations.Execute);
 
             group.MapPost("/portfolio/holding-assets/bootstrap",
                   async (
@@ -1292,6 +1317,26 @@ group.MapPost("/codal/capital-increase-backfill-test",
                         processed
                     });
                 })
+                .RequirePermission(
+                    MarketIntelligencePermissions.CodalOperations.Execute);
+            ///////////////
+            group.MapPost("/portfolio/ownership-monthly/test",
+                async Task<IResult> (
+                    int parentCompanyId,
+                    PortfolioOwnershipMonthlyRebuildService service,
+                    CancellationToken cancellationToken) =>
+                         {
+                             int processed = await service.RunAsync(
+                                 parentCompanyId,
+                                 cancellationToken);
+                             return Results.Ok(new
+                             {
+                                 parentCompanyId,
+                                 processedSnapshots = processed,
+                                 message = "Ownership monthly snapshots calculated."
+                             });
+                         })
+                .WithName("TestPortfolioOwnershipMonthly")
                 .RequirePermission(
                     MarketIntelligencePermissions.CodalOperations.Execute);
             ///////////////

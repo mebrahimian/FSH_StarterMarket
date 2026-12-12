@@ -34,6 +34,10 @@ public sealed class PortfolioOwnershipMonthlySnapshot :
     public decimal? PreviousYearQuantity { get; init; }
 
     // Total outstanding shares
+    public decimal? CurrentRegisteredCapitalMillionRial { get; init; }
+
+    public decimal? CurrentUnregisteredCapitalMillionRial { get; init; }
+
     public long? CurrentTotalShares { get; init; }
 
     public long? PreviousTotalShares { get; init; }
