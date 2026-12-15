@@ -2,6 +2,7 @@
 using FSH.Modules.MarketIntelligence.Data;
 using Mediator;
 using Microsoft.EntityFrameworkCore;
+using FSH.Modules.MarketIntelligence.Domain.Enums;
 
 namespace Modules.MarketIntelligence.Features.v1.PortfolioMatching;
 
@@ -34,8 +35,10 @@ public sealed class GetUnmatchedPortfolioCompaniesQueryHandler(
             await dbContext.InvestmentPortfolioPositions
                 .AsNoTracking()
                 .Where(position =>
-                    position.ChildCompanyId == null &&
-                    !AggregatePortfolioRows.Contains(position.FSortName))
+                   position.ChildCompanyId == null &&
+                   (position.AssetType == null ||
+                   position.AssetType == PortfolioAssetType.FundUnit) &&
+                   !AggregatePortfolioRows.Contains(position.FSortName))
                 .Select(position => new
                 {
                     position.RawCompanyName,

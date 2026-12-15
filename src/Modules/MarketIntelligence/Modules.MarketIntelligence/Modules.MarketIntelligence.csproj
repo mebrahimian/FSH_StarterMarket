@@ -23,6 +23,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="ExcelDataReader" />
     <PackageReference Include="HtmlAgilityPack" />
   </ItemGroup>
 

@@ -8,6 +8,7 @@ using FSH.Modules.Files.Contracts;
 using FSH.Modules.MarketIntelligence.Contracts.Authorization;
 using FSH.Modules.MarketIntelligence.Contracts.Dtos;
 using FSH.Modules.MarketIntelligence.Data;
+using FSH.Modules.MarketIntelligence.Domain.Enums;
 using FSH.Modules.MarketIntelligence.Features.v1.CodalIncrementalSchedule;
 using FSH.Modules.MarketIntelligence.Features.v1.DataQualityIssues;
 using FSH.Modules.MarketIntelligence.Features.v1.Disclosures.SearchDisclosures;
@@ -24,6 +25,7 @@ using FSH.Modules.MarketIntelligence.Services.Calculations;
 using FSH.Modules.MarketIntelligence.Services.Codal;
 using FSH.Modules.MarketIntelligence.Services.Codal.Configuration;
 using FSH.Modules.MarketIntelligence.Services.Codal.DataQuality;
+using FSH.Modules.MarketIntelligence.Services.Codal.Funds;
 using FSH.Modules.MarketIntelligence.Services.Codal.Interfaces;
 using FSH.Modules.MarketIntelligence.Services.Codal.Jobs;
 using FSH.Modules.MarketIntelligence.Services.Codal.Logging;
@@ -90,7 +92,10 @@ namespace FSH.Modules.MarketIntelligence
             builder.Services.AddHttpClient<CodalReportHtmlDownloader>(
                     client => client.Timeout = TimeSpan.FromMinutes(5));
             builder.Services.AddScoped<InvestmentPortfolioReader>();
-
+            builder.Services.AddHttpClient<FundPortfolioReader>(client => client.Timeout = TimeSpan.FromMinutes(5));
+            builder.Services.AddScoped<FundPortfolioProcessor>();
+            builder.Services.AddScoped<ICodalDisclosureProcessor>(
+                sp => sp.GetRequiredService<FundPortfolioProcessor>());
             builder.Services.AddScoped<PortfolioHistoryRebuildService>();
             builder.Services.AddScoped<PortfolioHoldingHistoryRebuildService>();
             builder.Services.AddScoped<PortfolioHoldingHistoryBatchRebuildService>();
@@ -347,6 +352,95 @@ namespace FSH.Modules.MarketIntelligence
                        message = "Codal backfill queued.",
                    });
                }).RequirePermission(MarketIntelligencePermissions.CodalOperations.Execute);
+
+            group.MapPost("/codal/fund-portfolio/read-test",
+                async Task<IResult> (
+                    long tracingNo,
+                    MarketIntelligenceDbContext dbContext,
+                    FundPortfolioReader reader,
+                    CancellationToken cancellationToken) =>
+                {
+                    var disclosure = await dbContext.Disclosures
+                    .AsNoTracking()
+                    .SingleOrDefaultAsync(
+                        x => x.TracingNo == tracingNo,
+                        cancellationToken);
+                    if (disclosure is null)
+                    {
+                        return Results.NotFound();
+                    }
+                    
+                    var report = await reader.ReadAsync(
+                        disclosure.Url,
+                        cancellationToken);
+                    return Results.Ok(new
+                    {
+                        disclosure.TracingNo,
+                        disclosure.CompanyId,
+                        disclosure.Symbol,
+                        report.PeriodEndDate,
+                        PositionCount = report.Positions.Count,
+                        bankDepositCount = report.BankDeposits?.Count ?? 0,
+                        bankDeposits = report.BankDeposits,
+                        ValuationAdjustmentCount = report.ValuationAdjustments?.Count ?? 0,
+                        ValuationAdjustments = report.ValuationAdjustments,
+                        report.ReportedTotalQuantity,
+                        CalculatedTotalQuantity = report.Positions
+                        .Sum(x => x.EndingQuantity),
+                        report.Positions
+                    });
+                })
+                .WithName("ReadFundPortfolioTest")
+                .RequirePermission(
+                MarketIntelligencePermissions.CodalOperations.Execute);
+            group.MapPost("/codal/fund-portfolio/save-test",
+                async Task<IResult> (
+                    long tracingNo,
+                    MarketIntelligenceDbContext dbContext,
+                    FundPortfolioProcessor processor,
+                    CancellationToken cancellationToken) =>
+                {
+                    var disclosure = await dbContext.Disclosures
+                    .AsNoTracking()
+                    .SingleOrDefaultAsync(
+                        x => x.TracingNo == tracingNo,
+                        cancellationToken);
+                    if (disclosure is null)
+                    {
+                        return Results.NotFound();
+                    }
+                    if (!processor.CanProcess(disclosure))
+                    {
+                        return Results.BadRequest(
+                            "Invalid fund portfolio disclosure.");
+                    }
+                    await processor.ProcessAsync(
+                        disclosure,
+                        cancellationToken);
+                    int metadataCount = await dbContext
+                    .InvestmentPortfolioReportMetadata
+                    .CountAsync(
+                        x => x.TracingNo == tracingNo &&
+                        x.SourceType == PortfolioSourceType.FundPortfolio,
+                        cancellationToken);
+                    int positionCount = await dbContext
+                    .InvestmentPortfolioPositions
+                    .CountAsync(
+                        x => x.TracingNo == tracingNo &&
+                        x.SourceType == PortfolioSourceType.FundPortfolio,
+                        cancellationToken);
+                    return Results.Ok(new
+                    {
+                        disclosure.TracingNo,
+                        disclosure.CompanyId,
+                        disclosure.Symbol,
+                        MetadataCount = metadataCount,
+                        PositionCount = positionCount
+                    });
+                })
+                .WithName("SaveFundPortfolioTest")
+                .RequirePermission(
+                MarketIntelligencePermissions.CodalOperations.Execute);
 
             group.MapPost("/codal/capital-increase-reprocess/{tracingNo:long}",
                 async Task<IResult> (

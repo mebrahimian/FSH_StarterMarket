@@ -2095,6 +2095,13 @@ namespace FSH.Starter.Migrations.MSSQL.MarketIntelligence
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<byte?>("AssetType")
+                        .HasColumnType("tinyint");
+
+                    b.Property<decimal?>("AssetWeightPercent")
+                        .HasPrecision(18, 10)
+                        .HasColumnType("decimal(18,10)");
+
                     b.Property<byte>("AuditStatus")
                         .HasColumnType("tinyint");
 
@@ -2106,13 +2113,53 @@ namespace FSH.Starter.Migrations.MSSQL.MarketIntelligence
                         .HasPrecision(28, 6)
                         .HasColumnType("decimal(28,6)");
 
+                    b.Property<decimal?>("BeginningNetSaleValue")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
                     b.Property<decimal?>("BeginningQuantity")
                         .HasPrecision(28, 6)
                         .HasColumnType("decimal(28,6)");
 
+                    b.Property<decimal?>("BondEffectiveInterestRate")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("decimal(18,6)");
+
+                    b.Property<string>("BondExchange")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("BondIssueDate")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("BondLicenseStatus")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("BondMaturityDate")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<decimal?>("BondNominalInterestRate")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("decimal(18,6)");
+
+                    b.Property<decimal?>("BuyCost")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<decimal?>("BuyQuantity")
+                        .HasPrecision(18)
+                        .HasColumnType("decimal(18,0)");
+
                     b.Property<decimal?>("Capital")
                         .HasPrecision(28, 6)
                         .HasColumnType("decimal(28,6)");
+
+                    b.Property<decimal?>("CapitalIncreaseQuantity")
+                        .HasPrecision(18)
+                        .HasColumnType("decimal(18,0)");
 
                     b.Property<decimal?>("ChangeCost")
                         .HasPrecision(28, 6)
@@ -2145,6 +2192,10 @@ namespace FSH.Starter.Migrations.MSSQL.MarketIntelligence
                         .HasColumnType("decimal(28,6)");
 
                     b.Property<decimal?>("EndingMarketValue")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<decimal?>("EndingNetSaleValue")
                         .HasPrecision(28, 6)
                         .HasColumnType("decimal(28,6)");
 
@@ -2198,11 +2249,27 @@ namespace FSH.Starter.Migrations.MSSQL.MarketIntelligence
                     b.Property<int>("RowSequence")
                         .HasColumnType("int");
 
+                    b.Property<decimal?>("SellAmount")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<decimal?>("SellQuantity")
+                        .HasPrecision(18)
+                        .HasColumnType("decimal(18,0)");
+
                     b.Property<byte>("SourceType")
                         .HasColumnType("tinyint");
 
                     b.Property<long>("TracingNo")
                         .HasColumnType("bigint");
+
+                    b.Property<decimal?>("UnadjustedMarketPrice")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<decimal?>("ValuationAdjustmentPercent")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("decimal(18,6)");
 
                     b.HasKey("Id");
 
