@@ -1,11 +1,15 @@
 name: CodeQL Analysis
+
 on:
   pull_request:
     branches: [main]
     paths:
       - 'src/**'
+      - 'clients/**'
+      - '.github/workflows/**'
   schedule:
     - cron: '0 6 * * 1'
+  workflow_dispatch:
 
 permissions:
   security-events: write
@@ -14,13 +18,31 @@ permissions:
 jobs:
   analyze:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v6
+
       - uses: github/codeql-action/init@v3
         with:
           languages: csharp
+
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
-      - run: dotnet build src/FSH.Starter.slnx -c Release
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Dashboard dependencies
+        working-directory: clients/dashboard
+        run: npm ci --include=dev
+
+      - name: Install Admin dependencies
+        working-directory: clients/admin
+        run: npm ci --include=dev
+
+      - name: Build solution
+        run: dotnet build src/FSH.Starter.slnx -c Release
+
       - uses: github/codeql-action/analyze@v3
