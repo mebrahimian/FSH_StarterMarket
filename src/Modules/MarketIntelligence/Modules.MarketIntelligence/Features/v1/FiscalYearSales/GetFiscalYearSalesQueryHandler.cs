@@ -15,9 +15,7 @@ public sealed class GetFiscalYearSalesQueryHandler(
         GetFiscalYearSalesQuery query,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(query);
-
-        
+        ArgumentNullException.ThrowIfNull(query);        
 
         var yearEndDates = await dbContext.MonthlyActivitySummaries
             .AsNoTracking()
@@ -85,25 +83,27 @@ public sealed class GetFiscalYearSalesQueryHandler(
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        var expectedPeriodEndDates =
-    PersianDateHelper.GetMonthEndDatesEndingAt(yearEndDate, 12);
+        var expectedPeriodEndDates = PersianDateHelper.GetMonthEndDatesEndingAt(yearEndDate, 12);
 
         var summaryByPeriod = summaries
-            .GroupBy(
-                summary => summary.PeriodEndDate,
-                StringComparer.Ordinal)
-            .ToDictionary(
-                group => group.Key,
-                group => group
-                    .OrderByDescending(summary => summary.ParsedAt)
-                    .First(),
-                StringComparer.Ordinal);
+    .Where(summary => summary.PeriodEndDate.Length >= 7)
+    .GroupBy(
+        summary => summary.PeriodEndDate[..7],
+        StringComparer.Ordinal)
+    .ToDictionary(
+        group => group.Key,
+        group => group
+            .OrderByDescending(summary => summary.ParsedAt)
+            .First(),
+        StringComparer.Ordinal);
 
         var rows = expectedPeriodEndDates
             .Select(periodEndDate =>
             {
+                string periodKey = periodEndDate[..7];
+
                 if (summaryByPeriod.TryGetValue(
-                    periodEndDate,
+                    periodKey,
                     out var summary))
                 {
                     return new FiscalYearSalesRowDto(

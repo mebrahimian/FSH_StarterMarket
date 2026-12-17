@@ -410,21 +410,6 @@ export function queueCodalSymbolBackfill(
 }
 
 
-export function queueCodalInsightSymbolBackfill(
-    request: CodalSymbolBackfillRequest,
-): Promise<CodalSymbolBackfillResponse> {
-    return apiFetch<CodalSymbolBackfillResponse>(
-        "/api/v1/marketintelligence/codal/insight-symbol-backfill",
-        {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify(request),
-        },
-    );
-}
-
 export function collectCodalSymbolBackfill(
     request: CodalSymbolBackfillRequest,
 ): Promise<CodalOperationResponse> {
@@ -1365,6 +1350,18 @@ export function rebuildOwnershipMonthly(
         {
             method: "POST",
             timeoutMs: 300_000,
+        },
+    );
+}
+
+export function reprocessCodalDisclosures(
+    tracingNos: number[],
+): Promise<CodalOperationResponse> {
+    return apiFetch<CodalOperationResponse>(
+        "/api/v1/marketintelligence/codal/reprocess-disclosures",
+        {
+            method: "POST",
+            body: JSON.stringify(tracingNos),
         },
     );
 }

@@ -87,7 +87,16 @@ public sealed class MonthlyActivitySummary :
     public DateTime? PublishDateTime { get; private set; }
 
     public DateTime? ParsedAt { get; private set; }
+    public void UpdatePreviousYearToDateAmount(
+    decimal? previousYearToDateAmount)
+    {
+        if (PreviousYearToDateAmount == previousYearToDateAmount)
+        {
+            return;
+        }
 
+        PreviousYearToDateAmount = previousYearToDateAmount;
+    }
     public void UpdateCapital(
     decimal? registeredCapitalMillionRial,
     decimal? unregisteredCapitalMillionRial)

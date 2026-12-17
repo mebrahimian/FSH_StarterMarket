@@ -27,20 +27,25 @@ public sealed class SalesPerformanceSnapshotService(
             return null;
         }
 
-        string? symbol =
+        MonthlyActivitySummary? summary =
             await dbContext.MonthlyActivitySummaries
-                .AsNoTracking()
-                .Where(x =>
-                    x.CompanyId == companyId &&
-                    x.PeriodEndDate == periodEndDate)
-                .OrderByDescending(x => x.PublishDateTime)
-                .Select(x => x.Symbol)
-                .FirstOrDefaultAsync(cancellationToken);
+               .AsTracking()
+               .Where(x =>
+                  x.CompanyId == companyId &&
+                  x.PeriodEndDate == periodEndDate)
+               .OrderByDescending(x => x.PublishDateTime)
+               .FirstOrDefaultAsync(cancellationToken);
 
-        if (string.IsNullOrWhiteSpace(symbol))
+        if (summary is null ||
+            string.IsNullOrWhiteSpace(summary.Symbol))
         {
             return null;
         }
+
+        string symbol = summary.Symbol;
+
+        summary.UpdatePreviousYearToDateAmount(
+            metrics.PreviousYearToDateAmount);
 
         SalesPerformanceSnapshot? snapshot =
             await dbContext.SalesPerformanceSnapshots

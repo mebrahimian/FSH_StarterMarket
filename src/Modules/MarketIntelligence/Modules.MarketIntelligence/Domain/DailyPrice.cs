@@ -132,6 +132,45 @@ public sealed class DailyPrice :
     public long? InstitutionalNetFlow { get; private set; }
     public DateTimeOffset? LastUpdatedAt { get; private set; }
     public DateTimeOffset? LastPriceChangedAt { get; private set; }
+    public bool UpdateMarketHistory(
+        long firstPrice,
+        long lowPrice,
+        long highPrice,
+        long closingPrice,
+        long lastPrice,
+        long yesterdayPrice,
+        long tradeCount,
+        long volume,
+        long value)
+    {
+        if (FirstPrice == firstPrice &&
+            LowPrice == lowPrice &&
+            HighPrice == highPrice &&
+            ClosingPrice == closingPrice &&
+            LastPrice == lastPrice &&
+            YesterdayPrice == yesterdayPrice &&
+            TradeCount == tradeCount &&
+            Volume == volume &&
+            Value == value)
+        {
+            return false;
+        }
+
+        UpdateMarketSnapshot(
+            firstPrice,
+            lowPrice,
+            highPrice,
+            closingPrice,
+            lastPrice,
+            tradeCount,
+            volume,
+            value);
+
+        YesterdayPrice = yesterdayPrice;
+
+        return true;
+    }
+
     public void UpdateMarketSnapshot(
     long firstPrice,
     long lowPrice,
@@ -276,3 +315,4 @@ public sealed class DailyPrice :
         return averageBuy / averageSell;
     }
 }
+

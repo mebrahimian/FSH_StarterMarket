@@ -18,7 +18,10 @@ public sealed class PriceHistoryCollectorService(
     CalculationChangeService calculationChangeService)
 {
     //private readonly TsetmcOptions _tsetmcOptions = tsetmcOptions.Value;
-    public async Task<(int Inserted, int? LastDEven)> BackfillInstrumentAsync(int instrumentId, CancellationToken cancellationToken, string? insCode = null)
+    public async Task<(int Inserted, int? LastDEven)> BackfillInstrumentAsync(
+        int instrumentId,
+        CancellationToken cancellationToken,
+        string? insCode = null)
     {
         TsetmcInstrument? instrument =
             await dbContext.TsetmcInstruments
@@ -33,11 +36,15 @@ public sealed class PriceHistoryCollectorService(
             throw new InvalidOperationException(
                 $"TSETMC instrument '{instrumentId}' was not found.");
         }
+
         string sourceInsCode = insCode ?? instrument.InsCode;
+
         IReadOnlyCollection<ClosingPriceDailyDto> history =
             await priceReader
-               .GetHistoryAsync(sourceInsCode, cancellationToken)
-               .ConfigureAwait(false);
+                .GetHistoryAsync(
+                    sourceInsCode,
+                    cancellationToken)
+                .ConfigureAwait(false);
 
         IReadOnlyCollection<ClientTypeHistoryDto> clientTypeHistory =
             await priceReader
@@ -54,185 +61,289 @@ public sealed class PriceHistoryCollectorService(
                 .ConfigureAwait(false);
 
         int? lastDEven = history.Count == 0
-                ? null
-                : history.Max(x => x.DEven);
-
-        if (lastDEven is not null &&
-            logger.IsEnabled(LogLevel.Information))
-        {
-            logger.LogInformation(
-                "TSETMC history source. Symbol={Symbol}, InsCode={InsCode}, Count={Count}, LastDate={LastDate}",
-                instrument.Symbol,
-                sourceInsCode,
-                history.Count,
-                lastDEven);
-        }
+            ? null
+            : history.Max(x => x.DEven);
 
         Dictionary<DateOnly, ClientTypeHistoryDto> clientTypeByDate =
             clientTypeHistory
-               .GroupBy(x => ToDate(x.RecDate))
-               .ToDictionary(
-                   g => g.Key,
-                   g => g
-                   .OrderByDescending(x =>
-                          ToLong(x.BuyIndividualVolume) +
-                          ToLong(x.BuyInstitutionalVolume) +
-                          ToLong(x.SellIndividualVolume) +
-                          ToLong(x.SellInstitutionalVolume))
-                   .ThenByDescending(x =>
-                          ToLong(x.BuyIndividualValue) +
-                          ToLong(x.BuyInstitutionalValue) +
-                          ToLong(x.SellIndividualValue) +
-                          ToLong(x.SellInstitutionalValue))
-               .First());
+                .GroupBy(x => ToDate(x.RecDate))
+                .ToDictionary(
+                    g => g.Key,
+                    g => g
+                        .OrderByDescending(x =>
+                            ToLong(x.BuyIndividualVolume) +
+                            ToLong(x.BuyInstitutionalVolume) +
+                            ToLong(x.SellIndividualVolume) +
+                            ToLong(x.SellInstitutionalVolume))
+                        .ThenByDescending(x =>
+                            ToLong(x.BuyIndividualValue) +
+                            ToLong(x.BuyInstitutionalValue) +
+                            ToLong(x.SellIndividualValue) +
+                            ToLong(x.SellInstitutionalValue))
+                        .First());
 
-        HashSet<DateOnly> existingDates =
+        Dictionary<DateOnly, DailyPrice> existingPrices =
             await dbContext.DailyPrices
-                .AsNoTracking()
-                .Where(x =>
-                    x.InstrumentId == instrument.Id)
-                .Select(x => x.TradeDate)
-                .ToHashSetAsync(cancellationToken)
+                .Where(x => x.InstrumentId == instrumentId)
+                .ToDictionaryAsync(
+                    x => x.TradeDate,
+                    cancellationToken)
                 .ConfigureAwait(false);
 
-        List<DailyPrice> entities = history
+        int inserted = 0;
+        int marketUpdated = 0;
+        int clientTypeUpdated = 0;
+        int shareChangesInserted = 0;
+        int shareChangesUpdated = 0;
+
+        var historyByDate = history
             .Where(x =>
-               ToLong(x.QTotTran5J) > 0 &&
-               ToLong(x.ZTotTran) > 0)
-            .Select(x => new   {
-               Source = x,
-               TradeDate = ToDate(x.DEven)
-             })
-           .Where(x => !existingDates.Contains(x.TradeDate))
-           .Select(x =>
-              {
-                 clientTypeByDate.TryGetValue(
-                    x.TradeDate,
-                    out ClientTypeHistoryDto? clientType);
+                ToLong(x.QTotTran5J) > 0 &&
+                ToLong(x.ZTotTran) > 0)
+            .GroupBy(x => ToDate(x.DEven));
 
-       return new DailyPrice(
-                instrument.Id,
-                x.TradeDate,
-                ToLong(x.Source.PriceFirst),
-                ToLong(x.Source.PriceMin),
-                ToLong(x.Source.PriceMax),
-                ToLong(x.Source.PClosing),
-                ToLong(x.Source.PDrCotVal),
-                ToLong(x.Source.PriceYesterday),
-                ToLong(x.Source.ZTotTran),
-                ToLong(x.Source.QTotTran5J),
-                ToLong(x.Source.QTotCap),
-
-                clientType is null
-                    ? null
-                    : ToLong(clientType.BuyIndividualVolume),
-
-                clientType is null
-                    ? null
-                    : ToLong(clientType.BuyIndividualValue),
-
-                clientType is null
-                    ? null
-                    : ToLong(clientType.BuyIndividualCount),
-
-                clientType is null
-                    ? null
-                    : ToLong(clientType.SellIndividualVolume),
-
-                clientType is null
-                    ? null
-                    : ToLong(clientType.SellIndividualValue),
-
-                clientType is null
-                    ? null
-                    : ToLong(clientType.SellIndividualCount),
-
-                clientType is null
-                    ? null
-                    : ToLong(clientType.BuyInstitutionalVolume),
-
-                clientType is null
-                    ? null
-                    : ToLong(clientType.BuyInstitutionalValue),
-
-                clientType is null
-                    ? null
-                    : ToLong(clientType.BuyInstitutionalCount),
-
-                clientType is null
-                    ? null
-                    : ToLong(clientType.SellInstitutionalVolume),
-
-                clientType is null
-                    ? null
-                    : ToLong(clientType.SellInstitutionalValue),
-
-                clientType is null
-                    ? null
-                    : ToLong(clientType.SellInstitutionalCount));
-        })
-        .ToList();
-
-        HashSet<DateOnly> existingShareChangeDates =
-           await dbContext.InstrumentShareChanges
-              .AsNoTracking()
-              .Where(x => x.InstrumentId == instrument.Id)
-              .Select(x => x.EffectiveDate)
-              .ToHashSetAsync(cancellationToken)
-              .ConfigureAwait(false);
-
-        List<InstrumentShareChange> shareChangeEntities =
-            shareChanges
-                .Select(x => new
-                {
-                    Source = x,
-                    EffectiveDate = ToDate(x.DEven)
-                })
-                .Where(x =>
-                    !existingShareChangeDates.Contains(x.EffectiveDate))
-                .Select(x =>
-                    new InstrumentShareChange(
-                        instrument.Id,
-                        x.EffectiveDate,
-                        ToLong(x.Source.NumberOfShareOld),
-                        ToLong(x.Source.NumberOfShareNew)))
-                .ToList();
-
-        
-
-        DateOnly observedDate = DateOnly.FromDateTime(DateTime.Today);
-
-        
-
-        if (entities.Count == 0 &&
-            shareChangeEntities.Count == 0 )
+        foreach (var group in historyByDate)
         {
-            return (0, lastDEven);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            DateOnly tradeDate = group.Key;
+
+            ClosingPriceDailyDto source = group
+                .OrderByDescending(x => x.QTotTran5J)
+                .ThenByDescending(x => x.ZTotTran)
+                .First();
+
+            clientTypeByDate.TryGetValue(
+                tradeDate,
+                out ClientTypeHistoryDto? clientType);
+
+            if (!existingPrices.TryGetValue(
+                    tradeDate,
+                    out DailyPrice? entity))
+            {
+                entity = new DailyPrice(
+                    instrumentId,
+                    tradeDate,
+                    ToLong(source.PriceFirst),
+                    ToLong(source.PriceMin),
+                    ToLong(source.PriceMax),
+                    ToLong(source.PClosing),
+                    ToLong(source.PDrCotVal),
+                    ToLong(source.PriceYesterday),
+                    ToLong(source.ZTotTran),
+                    ToLong(source.QTotTran5J),
+                    ToLong(source.QTotCap));
+
+                dbContext.DailyPrices.Add(entity);
+
+                existingPrices.Add(tradeDate, entity);
+
+                inserted++;
+            }
+            else
+            {
+                bool changed = entity.UpdateMarketHistory(
+                    ToLong(source.PriceFirst),
+                    ToLong(source.PriceMin),
+                    ToLong(source.PriceMax),
+                    ToLong(source.PClosing),
+                    ToLong(source.PDrCotVal),
+                    ToLong(source.PriceYesterday),
+                    ToLong(source.ZTotTran),
+                    ToLong(source.QTotTran5J),
+                    ToLong(source.QTotCap));
+
+                if (changed)
+                {
+                    marketUpdated++;
+                }
+            }
+
+            // Missing client-type data must not overwrite
+            // previously stored information.
+
+            if (clientType is null)
+            {
+                continue;
+            }
+
+            long buyIndividualVolume =
+                ToLong(clientType.BuyIndividualVolume);
+
+            long buyIndividualValue =
+                ToLong(clientType.BuyIndividualValue);
+
+            long buyIndividualCount =
+                ToLong(clientType.BuyIndividualCount);
+
+            long sellIndividualVolume =
+                ToLong(clientType.SellIndividualVolume);
+
+            long sellIndividualValue =
+                ToLong(clientType.SellIndividualValue);
+
+            long sellIndividualCount =
+                ToLong(clientType.SellIndividualCount);
+
+            long buyInstitutionalVolume =
+                ToLong(clientType.BuyInstitutionalVolume);
+
+            long buyInstitutionalValue =
+                ToLong(clientType.BuyInstitutionalValue);
+
+            long buyInstitutionalCount =
+                ToLong(clientType.BuyInstitutionalCount);
+
+            long sellInstitutionalVolume =
+                ToLong(clientType.SellInstitutionalVolume);
+
+            long sellInstitutionalValue =
+                ToLong(clientType.SellInstitutionalValue);
+
+            long sellInstitutionalCount =
+                ToLong(clientType.SellInstitutionalCount);
+
+            bool clientTypeChanged =
+                entity.BuyIndividualVolume != buyIndividualVolume ||
+                entity.BuyIndividualValue != buyIndividualValue ||
+                entity.BuyIndividualCount != buyIndividualCount ||
+                entity.SellIndividualVolume != sellIndividualVolume ||
+                entity.SellIndividualValue != sellIndividualValue ||
+                entity.SellIndividualCount != sellIndividualCount ||
+                entity.BuyInstitutionalVolume != buyInstitutionalVolume ||
+                entity.BuyInstitutionalValue != buyInstitutionalValue ||
+                entity.BuyInstitutionalCount != buyInstitutionalCount ||
+                entity.SellInstitutionalVolume != sellInstitutionalVolume ||
+                entity.SellInstitutionalValue != sellInstitutionalValue ||
+                entity.SellInstitutionalCount != sellInstitutionalCount;
+
+            if (clientTypeChanged)
+            {
+                entity.UpdateClientType(
+                    buyIndividualVolume,
+                    buyIndividualValue,
+                    buyIndividualCount,
+                    sellIndividualVolume,
+                    sellIndividualValue,
+                    sellIndividualCount,
+                    buyInstitutionalVolume,
+                    buyInstitutionalValue,
+                    buyInstitutionalCount,
+                    sellInstitutionalVolume,
+                    sellInstitutionalValue,
+                    sellInstitutionalCount);
+
+                clientTypeUpdated++;
+            }
         }
 
-        dbContext.DailyPrices.AddRange(entities);
-        dbContext.InstrumentShareChanges.AddRange(shareChangeEntities);
-        
-        //dbContext.InstrumentShareChanges.AddRange(marketWatchItem);
+        Dictionary<DateOnly, InstrumentShareChange> existingShareChanges =
+            await dbContext.InstrumentShareChanges
+                .Where(x => x.InstrumentId == instrumentId)
+                .ToDictionaryAsync(
+                    x => x.EffectiveDate,
+                    cancellationToken)
+                .ConfigureAwait(false);
 
-        // بعد از تکمیل Valuation:
-        // dbContext.InstrumentValuationHistory.AddRange(valuationEntities);
+        var groupedShareChanges = shareChanges
+            .Select(x => new
+            {
+                EffectiveDate = ToDate(x.DEven),
+                OldShares = ToLong(x.NumberOfShareOld),
+                NewShares = ToLong(x.NumberOfShareNew)
+            })
+            .GroupBy(x => x.EffectiveDate);
 
-        await dbContext
-            .SaveChangesAsync(cancellationToken)
-            .ConfigureAwait(false);
+        foreach (var group in groupedShareChanges)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var source = group.First();
+
+            bool hasConflict = group.Any(x =>
+                x.OldShares != source.OldShares ||
+                x.NewShares != source.NewShares);
+
+            if (hasConflict)
+            {
+                logger.LogWarning(
+                    "TSETMC conflicting share changes skipped. InstrumentId={InstrumentId}, EffectiveDate={EffectiveDate}",
+                    instrumentId,
+                    source.EffectiveDate);
+
+                continue;
+            }
+
+            if (existingShareChanges.TryGetValue(
+                    source.EffectiveDate,
+                    out InstrumentShareChange? existing))
+            {
+                if (existing.OldShares == source.OldShares &&
+                    existing.NewShares == source.NewShares)
+                {
+                    continue;
+                }
+
+                if (existing.CodalDisclosureId.HasValue)
+                {
+                    logger.LogWarning(
+                        "TSETMC share change differs from Codal-linked record. InstrumentId={InstrumentId}, EffectiveDate={EffectiveDate}",
+                        instrumentId,
+                        source.EffectiveDate);
+
+                    continue;
+                }
+
+                if (existing.UpdateShareHistory(
+                        source.OldShares,
+                        source.NewShares))
+                {
+                    shareChangesUpdated++;
+                }
+            }
+            else
+            {
+                dbContext.InstrumentShareChanges.Add(
+                    new InstrumentShareChange(
+                        instrumentId,
+                        source.EffectiveDate,
+                        source.OldShares,
+                        source.NewShares));
+
+                shareChangesInserted++;
+            }
+        }
+
+        if (inserted > 0 ||
+            marketUpdated > 0 ||
+            clientTypeUpdated > 0 ||
+            shareChangesInserted > 0 ||
+            shareChangesUpdated > 0)
+        {
+            await dbContext
+                .SaveChangesAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
 
         if (logger.IsEnabled(LogLevel.Information))
         {
             logger.LogInformation(
-                "TSETMC price history imported. InstrumentId={InstrumentId}, Symbol={Symbol}, Inserted={Inserted}",
-                instrument.Id,
+                "TSETMC history reconciled. InstrumentId={InstrumentId}, Symbol={Symbol}, InsCode={InsCode}, HistoryCount={HistoryCount}, Inserted={Inserted}, MarketUpdated={MarketUpdated}, ClientTypeUpdated={ClientTypeUpdated}, ShareChangesInserted={ShareChangesInserted}, ShareChangesUpdated={ShareChangesUpdated}, LastDEven={LastDEven}",
+                instrumentId,
                 instrument.Symbol,
-                entities.Count);
+                sourceInsCode,
+                history.Count,
+                inserted,
+                marketUpdated,
+                clientTypeUpdated,
+                shareChangesInserted,
+                shareChangesUpdated,
+                lastDEven);
         }
 
-        return (entities.Count, lastDEven);
+        return (inserted, lastDEven);
     }
+
 
     private async Task<IReadOnlyCollection<PriceHistoryUniverseRow>>
     GetUniverseAsync(CancellationToken cancellationToken)
@@ -893,6 +1004,92 @@ public sealed class PriceHistoryCollectorService(
 
         return matchedMarketWatch.Count;
     }
+    public async Task<int[]> GetDailyReconciliationInstrumentIdsAsync(
+    CancellationToken cancellationToken)
+    {
+        DateTimeOffset iranNow =
+            TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
+                DateTimeOffset.UtcNow,
+                "Iran Standard Time");
+
+        DateOnly tradeDate =
+            DateOnly.FromDateTime(iranNow.DateTime);
+
+        return await dbContext.DailyPrices
+            .AsNoTracking()
+            .Where(x => x.TradeDate == tradeDate)
+            .Select(x => x.InstrumentId)
+            .Distinct()
+            .OrderBy(x => x)
+            .ToArrayAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+    public async Task<int> ReconcileHistoryBatchAsync(
+    int batchNumber,
+    int[] instrumentIds,
+    CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(instrumentIds);
+        if (logger.IsEnabled(LogLevel.Information))
+        { 
+            logger.LogInformation(
+                "TSETMC reconciliation batch started. Batch={Batch}, Total={Total}",
+                batchNumber,
+                instrumentIds.Length);
+        }
+        int completed = 0;
+        int failed = 0;
+        int inserted = 0;
+
+        foreach (int instrumentId in instrumentIds)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            try
+            {
+                var result =
+                    await BackfillInstrumentAsync(
+                            instrumentId,
+                            cancellationToken)
+                        .ConfigureAwait(false);
+
+                completed++;
+                inserted += result.Inserted;
+            }
+            catch (Exception ex)
+                when (!cancellationToken.IsCancellationRequested)
+            {
+                failed++;
+
+                logger.LogError(
+                    ex,
+                    "TSETMC reconciliation failed. Batch={Batch}, InstrumentId={InstrumentId}",
+                    batchNumber,
+                    instrumentId);
+            }
+            finally
+            {
+                dbContext.ChangeTracker.Clear();
+            }
+        }
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation(
+            "TSETMC reconciliation batch completed. Batch={Batch}, Total={Total}, Completed={Completed}, Failed={Failed}, Inserted={Inserted}",
+            batchNumber,
+            instrumentIds.Length,
+            completed,
+            failed,
+            inserted);
+        }
+        if (failed > 0)
+        {
+            throw new InvalidOperationException(
+                $"TSETMC reconciliation batch {batchNumber} incomplete. Failed={failed}");
+        }
+
+        return completed;
+    }
     public async Task<int> BackfillMissingInstrumentsAsync(
     CancellationToken cancellationToken)
     {
@@ -1017,3 +1214,5 @@ public sealed class PriceHistoryCollectorService(
                 : null;
     }
 }
+
+

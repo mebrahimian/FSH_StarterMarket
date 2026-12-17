@@ -542,14 +542,23 @@ public sealed class CodalCollectorService : ICodalCollectorService
                 x.TracingNo
             })
             .ToListAsync(cancellationToken);
+        var foundTracingNos = targets
+            .Select(x => x.TracingNo)
+            .ToHashSet();
 
-        if (targets.Count != tracingNos.Length)
+        var missingTracingNos = tracingNos
+            .Where(x => !foundTracingNos.Contains(x))
+            .ToArray();
+
+        if (missingTracingNos.Length > 0 &&
+            _logger.IsEnabled(LogLevel.Warning))
         {
-            throw new InvalidOperationException(
-                $"Expected {tracingNos.Length} disclosures, " +
-                $"but found {targets.Count}.");
+            _logger.LogWarning(
+                "Reprocess disclosures not found. " +
+                "Missing={Missing}, TracingNos={TracingNos}",
+                missingTracingNos.Length,
+                string.Join(", ", missingTracingNos));
         }
-
         int completed = 0;
         int incomplete = 0;
         int skipped = 0;

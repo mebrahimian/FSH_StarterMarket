@@ -63,6 +63,25 @@ public sealed class InstrumentShareChange :
 
     public decimal? RevaluationSurplus { get; private set; }
 
+    public bool UpdateShareHistory(
+        long oldShares,
+        long newShares)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(oldShares);
+        ArgumentOutOfRangeException.ThrowIfNegative(newShares);
+
+        if (OldShares == oldShares &&
+            NewShares == newShares)
+        {
+            return false;
+        }
+
+        OldShares = oldShares;
+        NewShares = newShares;
+
+        return true;
+    }
+
     public void ApplyCodalRegistration(
         CapitalIncreaseRegistrationDetails registration)
     {

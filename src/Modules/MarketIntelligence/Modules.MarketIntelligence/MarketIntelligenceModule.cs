@@ -96,6 +96,7 @@ namespace FSH.Modules.MarketIntelligence
             builder.Services.AddScoped<FundPortfolioProcessor>();
             builder.Services.AddScoped<ICodalDisclosureProcessor>(
                 sp => sp.GetRequiredService<FundPortfolioProcessor>());
+            builder.Services.AddScoped<ICodalDisclosureProcessor, FundCapitalProcessor>();
             builder.Services.AddScoped<PortfolioHistoryRebuildService>();
             builder.Services.AddScoped<PortfolioHoldingHistoryRebuildService>();
             builder.Services.AddScoped<PortfolioHoldingHistoryBatchRebuildService>();
@@ -259,7 +260,24 @@ namespace FSH.Modules.MarketIntelligence
                   return Results.Accepted(value: new{jobId, message = "TSETMC daily price incremental queued." });
               }).RequirePermission(MarketIntelligencePermissions
                 .CodalOperations
-                .Execute); 
+                .Execute);
+
+            group.MapPost("/tsetmc/prices/nightly-reconciliation",
+                (IJobService jobService) =>
+                {
+                    string jobId = jobService.Enqueue<TsetmcBackgroundJob>(
+                        job => job.RunNightlyReconciliationAsync(
+                            CancellationToken.None));
+                    return Results.Accepted(value: new
+                    {
+                        jobId,
+                        message = "TSETMC nightly reconciliation queued."
+                    });
+                })
+                .RequirePermission(
+                MarketIntelligencePermissions
+                .CodalOperations
+                .Execute);
 
             group.MapPost("/codal/incremental/Disclosures", (IJobService jobService) =>
               {
@@ -510,13 +528,13 @@ namespace FSH.Modules.MarketIntelligence
                 .RequirePermission(
                     MarketIntelligencePermissions.CodalOperations.Execute);
 
-group.MapPost("/codal/capital-increase-backfill-test",
-                (IJobService jobService) =>
+            group.MapPost("/codal/capital-increase-backfill-test",
+                (IJobService jobService, IHostEnvironment environment) =>
                 {
                     const int startPage = 299;                    
                     const int endPage = 1;
                     string jobId = jobService.Enqueue<CodalBackgroundJob>(
-                        "development",
+                        environment.IsDevelopment() ? "development" : "default",
                         job => job.RunCapitalIncreaseBackfillChunkAsync(
                             startPage,
                             endPage,
@@ -855,7 +873,7 @@ group.MapPost("/codal/capital-increase-backfill-test",
               .RequireAuthorization();
             ////////////////////
             group.MapPost("/codal/reprocess-disclosures",
-                (long[] tracingNos, IJobService jobService) =>
+                (long[] tracingNos, IJobService jobService, IHostEnvironment environment) =>
                 {
                     if (tracingNos is null || tracingNos.Length == 0)
                     {
@@ -869,7 +887,7 @@ group.MapPost("/codal/capital-increase-backfill-test",
                     .Distinct()
                     .ToArray();
                     string jobId = jobService.Enqueue<CodalBackgroundJob>(
-                        "development",
+                        environment.IsDevelopment() ? "development" : "default",
                         job => job.RunReprocessDisclosuresAsync(
                             targets,
                             CancellationToken.None));

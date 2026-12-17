@@ -32,7 +32,9 @@ public sealed class TsetmcPriceReader(HttpClient httpClient, IOptions<TsetmcOpti
         return response?.Items ?? [];
     }
     internal async Task<IReadOnlyCollection<ClientTypeHistoryDto>>
-    GetClientTypeHistoryAsync(string insCode, CancellationToken cancellationToken)
+    GetClientTypeHistoryAsync(
+        string insCode,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(insCode);
 
@@ -50,6 +52,7 @@ public sealed class TsetmcPriceReader(HttpClient httpClient, IOptions<TsetmcOpti
 
         return response?.Items ?? [];
     }
+
     internal async Task<IReadOnlyCollection<InstrumentShareChangeDto>>
     GetShareChangesAsync(
         string insCode,
@@ -210,3 +213,4 @@ public sealed class TsetmcPriceReader(HttpClient httpClient, IOptions<TsetmcOpti
     }
 
 }
+

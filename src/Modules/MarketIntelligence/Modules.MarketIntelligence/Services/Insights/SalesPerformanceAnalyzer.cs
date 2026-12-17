@@ -52,8 +52,18 @@ public sealed class SalesPerformanceAnalyzer(
                         .PeriodAmount!.Value,
                     StringComparer.Ordinal);
 
-        string currentPeriod =
-            current.PeriodEndDate[..7];
+        string currentPeriod = current.PeriodEndDate[..7];
+        string previousYearPeriod = ShiftPeriod(currentPeriod, -12);
+
+        decimal? previousYearToDateAmount =
+            history
+                .Where(x =>
+                    x.PeriodEndDate.StartsWith(
+                        previousYearPeriod,
+                        StringComparison.Ordinal))
+                .OrderByDescending(x => x.PublishDateTime)
+                .Select(x => x.YearToDateAmount)
+                .FirstOrDefault() ?? current.PreviousYearToDateAmount; 
 
         decimal currentAmount =
             current.PeriodAmount.Value;
@@ -146,16 +156,14 @@ public sealed class SalesPerformanceAnalyzer(
                     previousYearRollingSixMonth?.Total),
 
             // Fiscal YTD
-            YearToDateAmount =
-                current.YearToDateAmount,
+            YearToDateAmount = current.YearToDateAmount,
 
-            PreviousYearToDateAmount =
-                current.PreviousYearToDateAmount,
+            PreviousYearToDateAmount = previousYearToDateAmount,
 
             YearToDateYoYGrowthPercent =
-                GrowthPercent(
-                    current.YearToDateAmount,
-                    current.PreviousYearToDateAmount),
+               GrowthPercent(
+                   current.YearToDateAmount,
+                   previousYearToDateAmount),
 
             // Historical averages
             ThreeMonthAverage =

@@ -14,7 +14,14 @@ import {
     PageHero,
     ToneIconTile,
 } from "@/components/list";
-
+import {
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
+    DialogDescription,
+    DialogFooter,
+} from "@/components/ui/dialog";
 import {
     useMutation,
     useQuery,
@@ -33,9 +40,9 @@ import {
     rebuildCompanySalesPerformanceSnapshots,
     getSalesPerformanceRebuildStatus,
     updateCodalIncrementalSchedule,
-    queueCodalInsightSymbolBackfill,
     rebuildHoldingHistory,
     rebuildOwnershipMonthly,
+    reprocessCodalDisclosures,
     backfillPortfolioValuation,
     backfillTsetmcPrices,
     getCompanyProfiles,
@@ -129,6 +136,12 @@ export function MarketHealthCenterPage() {
     const [backfillJobId, setBackfillJobId] = useState<string | null>(null);
     const [codalSchedule, setCodalSchedule] = useState<CodalIncrementalSchedule | null>(null);
    
+    const [reprocessDialogOpen, setReprocessDialogOpen] = useState(false);
+    const [reprocessInput, setReprocessInput] = useState("");
+    const [reprocessRunning, setReprocessRunning] = useState(false);
+    const [reprocessMessage, setReprocessMessage] = useState("");
+    const [reprocessJobIds, setReprocessJobIds] = useState<string[]>([]);
+
     useEffect(() => {
     const timer = window.setTimeout(() => {
         setDebouncedBackfillSymbol(
@@ -343,7 +356,47 @@ export function MarketHealthCenterPage() {
     tsetmcBackfillMutation.mutate(
         backfillInstrumentId, );
     };
+    const handleReprocessDisclosures = async () => {
+    if (reprocessRunning) return;
+
+    const tokens = normalizeDateDigits(reprocessInput)
+        .split(/[\s,،;\[\]]+/)
+        .filter(Boolean);
+
+    const ids = [...new Set(tokens.map(Number))];
+
+    if (!ids.length ||
+        tokens.some(x => !/^\d+$/.test(x)) ||
+        ids.some(x => !Number.isSafeInteger(x) || x <= 0)) {
+        setReprocessMessage("TracingNoهای واردشده معتبر نیستند.");
+        return;
+    }
+
+    setReprocessRunning(true);
+    setReprocessMessage("");
+
+    let queued = 0;
+
+    try {
+        for (let i = 0; i < ids.length; i += 100) {
+            const batch = ids.slice(i, i + 100);
+            const result = await reprocessCodalDisclosures(batch);
+
+            setReprocessJobIds(prev => [...prev, result.jobId]);
+
+            queued += batch.length;
+            setReprocessMessage(`${queued} از ${ids.length} اطلاعیه به صف ارسال شد.`);
+        }
         
+    } catch (error) {
+        setReprocessInput(ids.slice(queued).join(", "));
+        setReprocessMessage(
+            `ارسال در ${queued} اطلاعیه متوقف شد. قبل از تلاش مجدد صف Hangfire را بررسی کنید. ${String(error)}`
+        );
+    } finally {
+        setReprocessRunning(false);
+    }
+};  
     const handleRunBackfill = () => {
         const symbol = backfillSymbol.trim();
 
@@ -384,14 +437,10 @@ export function MarketHealthCenterPage() {
     const { t } = useTranslation("disclosures");
     const { t: tMarket } = useTranslation("marketIntelligence");
     const [statusFilter, ] = useState<DisclosureParseStatus | null>(null);
-    const [bulkBackfillRunning, setBulkBackfillRunning] =
-        useState(false);
 
     const [bulkStartIndex, setBulkStartIndex] =
         useState(0);
-
-    const [bulkBackfillMessage, setBulkBackfillMessage] =
-        useState("");
+    
     const selectedLetterCategory =
         codalLetterCategoryOptions.find(
             (category) =>
@@ -527,28 +576,6 @@ const handleRunHoldingHistoryRebuild = () => {
         selectedBackfillCompany.companyId,
     );
 };
-
-
-const insightRepairMode = true; // TEMPORARY
-
-const insightDateParts = new Intl.DateTimeFormat(
-    "fa-IR-u-ca-persian-nu-latn",
-    {
-        timeZone: "Asia/Tehran",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-    },
-).formatToParts(new Date());
-
-const insightDatePart = (type: "year" | "month" | "day") =>
-    insightDateParts.find((part) => part.type === type)?.value ?? "";
-
-const insightToDate = [
-    insightDatePart("year"),
-    insightDatePart("month").padStart(2, "0"),
-    insightDatePart("day").padStart(2, "0"),
-].join("/");
 
 
 const normalizeSymbolForSearch = (value: string,) =>
@@ -812,196 +839,7 @@ const latestMonthlyReportDate =
         ],
         queryFn: getBackgroundJobStatuses,
         enabled: false,
-    });
-    
-      
-    
-    const waitForBackfillJob = async (
-        jobId: string,
-    ) => {
-        while (true) {
-            const job =
-                await getCodalJobStatus(jobId);
-
-            if (job.status === "Succeeded") {
-                return true;
-            }
-
-            if (
-                job.status === "Failed" ||
-                job.status === "Deleted"
-            ) {
-                return false;
-            }
-
-            await new Promise<void>(
-                (resolve) =>
-                    window.setTimeout(
-                        resolve,
-                        2_000,
-                    ),
-            );
-        }
-    };
-    const handleQueueAllBackfills = async () => {
-        const issueRanges = new Map<
-            string,
-            {
-                fromDate: string;
-                toDate: string;
-            }
-        >();
-        const issuesToProcess =
-            dataQualityIssues.slice(bulkStartIndex);
-        for (const issue of issuesToProcess) {
-            const symbol = issue.symbol?.trim();
-
-            const publishDate =
-                issue.publishDate?.trim();
-
-            if (!symbol || !publishDate) {
-                continue;
-            }
-
-            const date = publishDate;
-
-            const current =
-                issueRanges.get(symbol);
-
-            if (!current) {
-                issueRanges.set(symbol, {
-                    fromDate: date,
-                    toDate: date,
-                });
-
-                continue;
-            }
-
-            if (date < current.fromDate) {
-                current.fromDate = date;
-            }
-
-            if (date > current.toDate) {
-                current.toDate = date;
-            }
-        }
-
-        
-// Preserve the original Health Center behavior.
-const legacyBackfillItems =
-    Array.from(issueRanges.entries())
-        .map(([symbol, range]) => ({
-            symbol,
-            ...range,
-        }));
-
-// Current Persian date in Tehran.
-// Include companies even when they have no disclosures.
-const insightBackfillItems = Array.from(
-    new Set(
-        companyProfiles
-            .map((profile) => profile.symbol?.trim())
-            .filter((symbol): symbol is string => Boolean(symbol)),
-    ),
-)
-    .sort((a, b) => a.localeCompare(b, "fa"))
-    .map((symbol) => ({
-        symbol,
-        fromDate: "1400/09/01",
-        toDate: insightToDate,
-    }));
-
-const insightSingleSymbolTest = true; // TEMPORARY
-
-const backfillItems = insightRepairMode
-    ? insightBackfillItems.slice(
-          bulkStartIndex,
-          insightSingleSymbolTest
-              ? bulkStartIndex + 1
-              : undefined,
-      )
-    : legacyBackfillItems;
-
-
-
-if (backfillItems.length === 0) {
-    setBulkBackfillMessage(
-      tMarket("healthCenter.backfill.noIssues",),
-   );
-
-   return;
-}
-
-if (insightRepairMode) {
-    const confirmed = window.confirm(
-        `ترمیم Insight برای ${backfillItems.length.toLocaleString("fa-IR")} نماد\n` +
-        `نماد شروع: ${backfillItems[0].symbol}\n` +
-        `بازه: ۱۴۰۰/۰۹/۰۱ تا ${insightToDate}\n\n` +
-        "آیا عملیات آغاز شود؟",
-    );
-
-    if (!confirmed) {
-        return;
-    }
-}
-
-setBulkBackfillRunning(true);
-
-        let queued = 0;
-        let failed = 0;
-
-        try {
-            for (const item of backfillItems) {
-                try {
-                    setBulkBackfillMessage(
-                        tMarket(
-                            "healthCenter.backfill.bulkCurrent",
-                            {
-                                symbol: item.symbol,
-                                completed:
-                                    queued +
-                                    failed,
-                                total:
-                                    backfillItems.length,
-                            },
-                        ),
-                    );
-
-                    
-const request = {
-    symbol: item.symbol,
-    fromDate: item.fromDate,
-    toDate: item.toDate,
-};
-
-const result = insightRepairMode
-    ? await queueCodalInsightSymbolBackfill(request)
-    : await queueCodalSymbolBackfill(request);
-
-
-const succeeded =
-    await waitForBackfillJob(result.jobId,);
-
-if (succeeded) {
-    queued++;
-    } 
-    
-else {
-    failed++;
-    }
-} catch {
-    failed++;
-    }
-}
-setBulkBackfillMessage(
-        tMarket("healthCenter.backfill.bulkFinished",
-                    { queued, failed, },
-               ),
-            );
-} finally {
-     setBulkBackfillRunning(false);
-     }
-};    
+    });    
     
 const rule0Issues: DataQualityIssue[] =
     dataQualityQuery.data?.historyCoverage.gaps
@@ -1538,7 +1376,7 @@ const rule0Issues: DataQualityIssue[] =
 
                         {companySalesRebuildMutation.isSuccess && (
                         <p className="text-xs text-[var(--color-success)]">
-                          {tMarket("healthCenter.analyticsMaintenance.companyRebuilt",
+                          {tMarket("healthCenter.analyticsMaintenance.rebuildCompany",
                                      {
                                        companyId: companySalesRebuildMutation.data.companyId,
                                        total: companySalesRebuildMutation.data.totalPeriods,
@@ -2040,24 +1878,20 @@ const rule0Issues: DataQualityIssue[] =
                             />
                         </label>
 
-                        <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() =>
-                                void handleQueueAllBackfills()
-                            }
-                            disabled={bulkBackfillRunning}
-                        >
-                            {bulkBackfillRunning
-                                ? tMarket("healthCenter.backfill.bulkRunning")
-                                : tMarket("healthCenter.backfill.runAll")}
+                        <Button type="button"                        
+                                variant="outline"                                
+                                onClick={() => setReprocessDialogOpen(true)}>                                
+                             پردازش مجدد اطلاعیه‌ها
+                             
                         </Button>
 
                     </div>
 
+
                     <div className="grid min-w-0 gap-2 sm:grid-cols-6 sm:items-center">
 
                         {/* First row */}
+
 
                         <Button
                             type="button"
@@ -2140,13 +1974,7 @@ const rule0Issues: DataQualityIssue[] =
 
                     </div>
 
-                </div>
-
-                {bulkBackfillMessage && (
-                    <div className="text-sm text-[var(--color-muted-foreground)]">
-                        {bulkBackfillMessage}
-                    </div>
-                )}
+                </div>               
 
                 {backfillMessage && (
                     <div className="-mt-0 text-sm text-[var(--color-muted-foreground)]">
@@ -2155,6 +1983,48 @@ const rule0Issues: DataQualityIssue[] =
                 )}
 
             </section>
+            <Dialog  open={reprocessDialogOpen}            
+                     onOpenChange={open => {                     
+                if (!reprocessRunning) setReprocessDialogOpen(open);    }}>
+                <DialogContent className="sm:max-w-xl">
+                   <DialogHeader className="text-start">
+                       <DialogTitle>                        
+                           پردازش مجدد اطلاعیه‌ها                       
+                       </DialogTitle>
+                       <DialogDescription>
+                           شناسه اطلاعیه‌ها را وارد کنید.
+                           درخواست‌ها در بسته‌های ۱۰۰تایی ارسال می‌شوند.
+                       </DialogDescription>
+                   </DialogHeader>                   
+                   <textarea dir="ltr"                   
+                             rows={10}                             
+                             value={reprocessInput}                             
+                             disabled={reprocessRunning}                             
+                             onChange={e => setReprocessInput(e.target.value)}                             
+                             placeholder="[1589309, 1593623, 1594600]"                             
+                             className="w-full rounded-lg border bg-background p-3 font-mono text-sm"/>
+                             
+                         {reprocessMessage && (                         
+                         <p className="text-sm">{reprocessMessage}</p>)}                         
+                         {reprocessJobIds.length > 0 && (                         
+                             <p className="text-xs text-muted-foreground">                         
+                                شناسه جاب‌ها: {reprocessJobIds.join(", ")}                             
+                             </p>                             
+                         )}
+                         
+                         <DialogFooter>                         
+                               <Button variant="outline"                         
+                                       disabled={reprocessRunning}                                 
+                                       onClick={() => setReprocessDialogOpen(false)}>
+                                    بستن
+                               </Button>
+                               <Button disabled={reprocessRunning || !reprocessInput.trim()}
+                                       onClick={() => void handleReprocessDisclosures()}>                                 
+                                  {reprocessRunning ? "در حال ارسال..." : "ارسال به صف پردازش"}                            
+                               </Button>                         
+                         </DialogFooter>
+                </DialogContent>
+            </Dialog>
             <FiscalYearSalesDialog
                 open={isSalesDialogOpen}
                 sales={fiscalYearSales}
