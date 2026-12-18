@@ -499,50 +499,7 @@ public sealed class PriceHistoryCollectorService(
                 .Select(x => x.CompanyId)
                 .Distinct()
                 .ToArray();
-        Dictionary<int, DateOnly> previousTradeDates =
-            await dbContext.DailyPrices
-                .AsNoTracking()
-                .Where(x =>
-                    EF.Constant(matchedInstrumentIds)
-                        .Contains(x.InstrumentId) &&
-                    x.TradeDate < tradeDate)
-                .GroupBy(x => x.InstrumentId)
-                .Select(x => new
-                {
-                    InstrumentId = x.Key,
-                    TradeDate = x.Max(p => p.TradeDate)
-                })
-                .ToDictionaryAsync(
-                    x => x.InstrumentId,
-                    x => x.TradeDate,
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-        DateOnly[] previousDates =
-            previousTradeDates.Values
-                .Distinct()
-                .ToArray();
-
-        List<DailyPrice> previousCandidates =
-            await dbContext.DailyPrices
-                .Where(x =>
-                    EF.Constant(matchedInstrumentIds)
-                        .Contains(x.InstrumentId) &&
-                    EF.Constant(previousDates)
-                        .Contains(x.TradeDate))
-                .ToListAsync(cancellationToken)
-                .ConfigureAwait(false);
-
-        Dictionary<int, DailyPrice> previousDailyPrices =
-            previousCandidates
-                .Where(x =>
-                    previousTradeDates.TryGetValue(
-                        x.InstrumentId,
-                        out DateOnly previousDate) &&
-                    x.TradeDate == previousDate)
-                .ToDictionary(
-                    x => x.InstrumentId);
-
+        
         List<DailyPrice> newDailyPrices = [];
         List<InstrumentValuationHistory> newValuations = [];
 
@@ -750,65 +707,7 @@ public sealed class PriceHistoryCollectorService(
                     newDailyPrices.Add(newDailyPrice);
                 }
             }
-
-            if (previousDailyPrices.TryGetValue(
-                    instrumentId,
-                    out DailyPrice? previousDailyPrice) &&
-                (previousDailyPrice.BuyIndividualValue is null ||
-                 previousDailyPrice.SellIndividualValue is null ||
-                 previousDailyPrice.BuyInstitutionalValue is null ||
-                 previousDailyPrice.SellInstitutionalValue is null))
-            {
-                IReadOnlyCollection<ClientTypeHistoryDto> history;
-                try
-                {
-                    history = await priceReader
-                        .GetClientTypeHistoryAsync(
-                            item.InsCode,
-                            cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch (HttpRequestException ex)
-                {
-                    clientTypeHistoryError ??= ex;
-
-                    if (logger.IsEnabled(LogLevel.Warning))
-                    {
-                        logger.LogWarning(
-                            ex,
-                            "TSETMC client type history failed. InstrumentId={InstrumentId}, InsCode={InsCode}",
-                            instrumentId,
-                            item.InsCode);
-                    }
-
-                    history = [];
-                }
-                ClientTypeHistoryDto? previousClientType =
-                    history.FirstOrDefault(x =>
-                        ToDate(x.RecDate) ==
-                        previousDailyPrice.TradeDate);
-
-                if (previousClientType is not null)
-                {
-                    previousDailyPrice.UpdateClientType(
-                        ToLong(previousClientType.BuyIndividualVolume),
-                        ToLong(previousClientType.BuyIndividualValue),
-                        ToLong(previousClientType.BuyIndividualCount),
-
-                        ToLong(previousClientType.SellIndividualVolume),
-                        ToLong(previousClientType.SellIndividualValue),
-                        ToLong(previousClientType.SellIndividualCount),
-
-                        ToLong(previousClientType.BuyInstitutionalVolume),
-                        ToLong(previousClientType.BuyInstitutionalValue),
-                        ToLong(previousClientType.BuyInstitutionalCount),
-
-                        ToLong(previousClientType.SellInstitutionalVolume),
-                        ToLong(previousClientType.SellInstitutionalValue),
-                        ToLong(previousClientType.SellInstitutionalCount));
-                }
-            }
-
+                        
             decimal? pe = ToNullableDecimal(item.PE);
 
             InstrumentInfoDto? instrumentInfo;
@@ -1010,10 +909,9 @@ public sealed class PriceHistoryCollectorService(
         DateTimeOffset iranNow =
             TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
                 DateTimeOffset.UtcNow,
-                "Iran Standard Time");
+                "Iran Standard Time");        
 
-        DateOnly tradeDate =
-            DateOnly.FromDateTime(iranNow.DateTime);
+        DateOnly tradeDate = DateOnly.FromDateTime(iranNow.DateTime);
 
         return await dbContext.DailyPrices
             .AsNoTracking()
@@ -1030,17 +928,23 @@ public sealed class PriceHistoryCollectorService(
     CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(instrumentIds);
+
         if (logger.IsEnabled(LogLevel.Information))
-        { 
+        {
             logger.LogInformation(
                 "TSETMC reconciliation batch started. Batch={Batch}, Total={Total}",
                 batchNumber,
                 instrumentIds.Length);
         }
-        int completed = 0;
-        int failed = 0;
-        int inserted = 0;
 
+        int completed = 0;
+        int inserted = 0;
+        int retrySucceeded = 0;
+
+        List<int> failedInstrumentIds = [];
+        List<int> remainingFailedInstrumentIds = [];
+
+        // First attempt
         foreach (int instrumentId in instrumentIds)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1059,7 +963,7 @@ public sealed class PriceHistoryCollectorService(
             catch (Exception ex)
                 when (!cancellationToken.IsCancellationRequested)
             {
-                failed++;
+                failedInstrumentIds.Add(instrumentId);
 
                 logger.LogError(
                     ex,
@@ -1072,20 +976,79 @@ public sealed class PriceHistoryCollectorService(
                 dbContext.ChangeTracker.Clear();
             }
         }
+
+        // Retry failed instruments only
+        if (failedInstrumentIds.Count > 0)
+        {
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                logger.LogInformation(
+                    "TSETMC reconciliation retry started. Batch={Batch}, RetryCount={RetryCount}",
+                    batchNumber,
+                    failedInstrumentIds.Count);
+            }
+
+            foreach (int instrumentId in failedInstrumentIds)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                try
+                {
+                    var result =
+                        await BackfillInstrumentAsync(
+                                instrumentId,
+                                cancellationToken)
+                            .ConfigureAwait(false);
+
+                    completed++;
+                    retrySucceeded++;
+                    inserted += result.Inserted;
+                }
+                catch (Exception ex)
+                    when (!cancellationToken.IsCancellationRequested)
+                {
+                    remainingFailedInstrumentIds.Add(instrumentId);
+
+                    logger.LogError(
+                        ex,
+                        "TSETMC reconciliation retry failed. Batch={Batch}, InstrumentId={InstrumentId}",
+                        batchNumber,
+                        instrumentId);
+                }
+                finally
+                {
+                    dbContext.ChangeTracker.Clear();
+                }
+            }
+        }
+
+        int failed = remainingFailedInstrumentIds.Count;
+
         if (logger.IsEnabled(LogLevel.Information))
         {
             logger.LogInformation(
-            "TSETMC reconciliation batch completed. Batch={Batch}, Total={Total}, Completed={Completed}, Failed={Failed}, Inserted={Inserted}",
-            batchNumber,
-            instrumentIds.Length,
-            completed,
-            failed,
-            inserted);
+                "TSETMC reconciliation batch completed. Batch={Batch}, Total={Total}, Completed={Completed}, InitialFailed={InitialFailed}, RetrySucceeded={RetrySucceeded}, Failed={Failed}, Inserted={Inserted}",
+                batchNumber,
+                instrumentIds.Length,
+                completed,
+                failedInstrumentIds.Count,
+                retrySucceeded,
+                failed,
+                inserted);
         }
+
         if (failed > 0)
         {
+            string failedIds =
+                string.Join(", ", remainingFailedInstrumentIds);
+
+            logger.LogWarning(
+                "TSETMC reconciliation remaining failures. Batch={Batch}, InstrumentIds={InstrumentIds}",
+                batchNumber,
+                failedIds);
+
             throw new InvalidOperationException(
-                $"TSETMC reconciliation batch {batchNumber} incomplete. Failed={failed}");
+                $"TSETMC reconciliation batch {batchNumber} incomplete. Failed={failed}. InstrumentIds={failedIds}");
         }
 
         return completed;

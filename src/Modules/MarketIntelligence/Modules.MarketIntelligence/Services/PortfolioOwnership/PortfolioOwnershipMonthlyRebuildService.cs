@@ -262,8 +262,8 @@ public sealed class PortfolioOwnershipMonthlyRebuildService(
         }
 
         PortfolioOwnershipPeriodData GetPeriodData(
-            MonthlyBalance month,
-            int assetId)
+    MonthlyBalance month,
+    int assetId)
         {
             decimal quantity =
                 month.Quantities.GetValueOrDefault(assetId);
@@ -278,45 +278,45 @@ public sealed class PortfolioOwnershipMonthlyRebuildService(
 
             if (asset.ListedCompanyId is int childCompanyId)
             {
-                if (month.MonthIndex == latestMonthIndex)
-                {
-                    if (profileLookup.TryGetValue(
-                            childCompanyId, out var profile) &&
-                        string.Equals(
-                            profile.MonthlyPeriodEndDate,
-                            month.Report.PeriodEndDate,
-                            StringComparison.Ordinal))
-                    {
-                        registeredCapital =
-                            profile.RegisteredCapitalMillionRial is > 0m
-                                ? profile.RegisteredCapitalMillionRial
-                                : null;
-
-                        unregisteredCapital =
-                            profile.UnregisteredCapitalMillionRial is >= 0m
-                                ? profile.UnregisteredCapitalMillionRial
-                                : null;
-
-                        if (registeredCapital is decimal capital &&
-                            capital <= long.MaxValue / 1000m)
-                        {
-                            decimal shares = capital * 1000m;
-
-                            if (decimal.Truncate(shares) == shares)
-                            {
-                                totalShares = (long)shares;
-                            }
-                        }
-                    }
-                }
-                else if (instrumentLookup.TryGetValue(
-                             childCompanyId,
-                             out int instrumentId))
+                if (instrumentLookup.TryGetValue(
+                        childCompanyId,
+                        out int instrumentId))
                 {
                     totalShares = ResolveTotalShares(
                         changesByInstrument.GetValueOrDefault(
                             instrumentId),
                         month.AsOfDate);
+                }
+
+                if (month.MonthIndex == latestMonthIndex &&
+                    profileLookup.TryGetValue(
+                        childCompanyId, out var profile) &&
+                    string.Equals(
+                        profile.MonthlyPeriodEndDate,
+                        month.Report.PeriodEndDate,
+                        StringComparison.Ordinal))
+                {
+                    registeredCapital =
+                        profile.RegisteredCapitalMillionRial is > 0m
+                            ? profile.RegisteredCapitalMillionRial
+                            : null;
+
+                    unregisteredCapital =
+                        profile.UnregisteredCapitalMillionRial is >= 0m
+                            ? profile.UnregisteredCapitalMillionRial
+                            : null;
+
+                    if (!totalShares.HasValue &&
+                        registeredCapital is decimal capital &&
+                        capital <= long.MaxValue / 1000m)
+                    {
+                        decimal shares = capital * 1000m;
+
+                        if (decimal.Truncate(shares) == shares)
+                        {
+                            totalShares = (long)shares;
+                        }
+                    }
                 }
 
                 if (pricesByMonth[month.MonthIndex]

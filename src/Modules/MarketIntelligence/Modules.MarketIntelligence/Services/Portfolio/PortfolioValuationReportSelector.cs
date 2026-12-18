@@ -24,7 +24,8 @@ public static class PortfolioValuationReportSelector
         var reports = await dbContext.InvestmentPortfolioPositions
             .AsNoTracking()
             .Where(p =>
-                p.SourceType == PortfolioSourceType.MonthlyActivity &&
+                (p.SourceType == PortfolioSourceType.MonthlyActivity ||
+                p.SourceType == PortfolioSourceType.FundPortfolio) &&
                 (!companyId.HasValue ||
                 p.ParentCompanyId == companyId.Value))
             .Select(p => new
@@ -68,7 +69,8 @@ public static class PortfolioValuationReportSelector
         var rows = await dbContext.InvestmentPortfolioPositions
             .AsNoTracking()
             .Where(p =>
-                p.SourceType == PortfolioSourceType.MonthlyActivity &&
+                (p.SourceType == PortfolioSourceType.MonthlyActivity ||
+                p.SourceType == PortfolioSourceType.FundPortfolio) &&
                 p.PublishDateTime.HasValue)
             .Select(p => new
             {

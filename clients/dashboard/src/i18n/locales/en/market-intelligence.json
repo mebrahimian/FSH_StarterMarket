@@ -267,6 +267,12 @@
       "permanentNotice": "Saved selections are permanent and cannot be removed or changed."
     }
   },
+  "companyLookup": {
+    "placeholder": "Search by symbol or company name",
+    "loading": "Loading company information...",
+    "noResults": "No results found",
+    "loadError": "Failed to load company information"
+  },
   "realMoneyFlow": {
     "loading": "Loading report...",
     "loadError": "Failed to load real money flow report",
@@ -311,6 +317,6 @@
       "flowMultipleOutflow": "Absolute net real money outflow on the signal date divided by the average absolute net flow over the previous {{days}} trading days. Both inflow and outflow days contribute to the historical average."
     }
   }
-  
+
 
 }

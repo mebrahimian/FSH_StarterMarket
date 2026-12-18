@@ -59,6 +59,15 @@ public static class Extensions
                             Url = openApi.License.Url
                         }
                     };
+                    var sortedPaths = new OpenApiPaths();
+
+                    foreach (var path in document.Paths
+                        .OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
+                    {
+                        sortedPaths.Add(path.Key, path.Value);
+                    }
+
+                    document.Paths = sortedPaths;
                     return Task.CompletedTask;
                 });
             });

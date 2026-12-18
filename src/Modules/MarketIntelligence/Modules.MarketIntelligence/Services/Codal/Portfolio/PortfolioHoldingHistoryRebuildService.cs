@@ -24,7 +24,8 @@ public sealed class PortfolioHoldingHistoryRebuildService(
                 SELECT 1
                 FROM marketintelligence.CompanyProfileView
                 WHERE CompanyId = {parentCompanyId}
-                  AND MonthlyReportingType = 2
+                  AND ( MonthlyReportingType = 2 OR YVal = '305'
+            )
             )
             THEN 1 ELSE 0 END AS [Value]
             """)
@@ -71,8 +72,10 @@ public sealed class PortfolioHoldingHistoryRebuildService(
                 await dbContext.InvestmentPortfolioPositions
                     .AsNoTracking()
                     .Where(x =>
-                        x.ParentCompanyId == parentCompanyId &&
-                        x.SourceType == PortfolioSourceType.MonthlyActivity)
+                              x.ParentCompanyId == parentCompanyId &&
+                              (x.SourceType == PortfolioSourceType.MonthlyActivity ||
+                               x.SourceType == PortfolioSourceType.FundPortfolio)
+                          )
                     .ToListAsync(cancellationToken);
 
             var monthlyPortfolios = positions
@@ -152,11 +155,13 @@ public sealed class PortfolioHoldingHistoryRebuildService(
 
             // Validate final holding balances against the latest portfolio.
             List<InvestmentPortfolioPosition> latestPortfolio =
-                portfoliosToRecalculate[^1]
-                    .Where(position =>
-                        !PortfolioChildCompanyResolver.IsExcludedPortfolioName(
-                            position.RawCompanyName))
-                    .ToList();
+               portfoliosToRecalculate[^1]
+               .Where(position =>
+                   position.AssetType == null &&
+                   !PortfolioChildCompanyResolver.IsExcludedPortfolioName(
+                       position.RawCompanyName))
+               .ToList();
+
             if (latestPortfolio.Any(x =>
                     !x.ChildCompanyId.HasValue ||
                     !x.EndingQuantity.HasValue))

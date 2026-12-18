@@ -1,13 +1,15 @@
 ﻿using FSH.Modules.MarketIntelligence.Data;
 using FSH.Modules.MarketIntelligence.Domain;
-using Microsoft.Extensions.Logging;
-using Microsoft.EntityFrameworkCore;
-using static FSH.Framework.BuildingBlocks.Shared.Globalization.PersianTextNormalizer;
-using FSH.Modules.MarketIntelligence.Services.Codal.Processors;
 using FSH.Modules.MarketIntelligence.Domain.Enums;
-using System.Globalization;
-using FSH.Modules.MarketIntelligence.Services.Codal.Portfolio;
 using FSH.Modules.MarketIntelligence.Services.Calculations;
+using FSH.Modules.MarketIntelligence.Services.Codal.Portfolio;
+using FSH.Modules.MarketIntelligence.Services.Codal.Processors;
+using FSH.Modules.MarketIntelligence.Services.PortfolioOwnership;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using System.Globalization;
+using static FSH.Framework.BuildingBlocks.Shared.Globalization.PersianTextNormalizer;
+
 
 namespace FSH.Modules.MarketIntelligence.Services.Codal.Funds;
 
@@ -15,7 +17,10 @@ public sealed class FundPortfolioProcessor(
     FundPortfolioReader reader,
     MarketIntelligenceDbContext dbContext,
     ILogger<FundPortfolioProcessor> logger,
-    IPortfolioChildCompanyResolver childCompanyResolver)
+    IPortfolioChildCompanyResolver childCompanyResolver,
+    InvestmentPortfolioProcessor portfolioProcessor,
+    PortfolioOwnershipMonthlyRebuildService ownershipRebuildService,
+    CalculationChangeService calculationChangeService)
     : ICodalDisclosureProcessor
 {
     public bool CanProcess(Disclosure disclosure)
@@ -281,7 +286,7 @@ public sealed class FundPortfolioProcessor(
 
         var strategy = dbContext.Database.CreateExecutionStrategy();
 
-        bool saved = await strategy.ExecuteAsync(async () =>
+        await strategy.ExecuteAsync(async () =>
         {
             await using var transaction =
                 await dbContext.Database.BeginTransactionAsync(
@@ -350,19 +355,43 @@ public sealed class FundPortfolioProcessor(
                     }
                 }
             }
-            await dbContext.SaveChangesAsync(
-                acceptAllChangesOnSuccess: false,
-                cancellationToken: cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
+
+            IReadOnlyList<InvestmentPortfolioPosition> previousPortfolio =
+                await portfolioProcessor.GetPreviousPortfolioAsync(
+                    parentCompanyId.Value,
+                    report.PeriodEndDate,
+                    PortfolioSourceType.FundPortfolio,
+                    cancellationToken);
+
+            bool holdingHistoryUpdated =
+                await portfolioProcessor.TryApplyHoldingEntryExitAsync(
+                    disclosure.Symbol,
+                    previousPortfolio,
+                    entities,
+                    report.PeriodEndDate,
+                    cancellationToken);
+
+            await dbContext.SaveChangesAsync(cancellationToken);
+
+            if (holdingHistoryUpdated)
+            {
+                await ownershipRebuildService.RefreshLockedAsync(
+                    parentCompanyId.Value,
+                    cancellationToken);
+            }
+
+            await calculationChangeService.MarkChangedAsync(
+                parentCompanyId.Value,
+                "PortfolioValuation",
+                cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
 
             return true;
         });
 
-        if (saved)
-        {
-            dbContext.ChangeTracker.AcceptAllChanges();
-        }
+        
     }
     private static decimal? ToMillionRial(decimal? value)
     {
@@ -407,16 +436,19 @@ public sealed class FundPortfolioProcessor(
     {
         string name = NormalizeForMatch(position.CompanyName);
 
-        if (name.StartsWith("گواهیسپرده", StringComparison.Ordinal) &&
+        if ((name.StartsWith("گواهیسپرده", StringComparison.Ordinal) &&
             (name.Contains("شمش", StringComparison.Ordinal) ||
-             name.Contains("سکه", StringComparison.Ordinal)))
+            name.Contains("سکه", StringComparison.Ordinal))) ||
+            name.StartsWith("مسکاتد", StringComparison.Ordinal))
         {
             return PortfolioAssetType.Commodity;
         }
 
         if (name.StartsWith("قراردادآتی", StringComparison.Ordinal) ||
-            name.StartsWith("اختیارخرید", StringComparison.Ordinal) ||
-            name.StartsWith("اختیارفروش", StringComparison.Ordinal))
+            name.StartsWith("اختیارخ", StringComparison.Ordinal) ||
+            name.StartsWith("اختیارف", StringComparison.Ordinal) ||
+            name.Contains("اوراقاختیارخرید", StringComparison.Ordinal) ||
+            name.Contains("اوراقاختیارفروش", StringComparison.Ordinal))
         {
             return PortfolioAssetType.Derivative;
         }

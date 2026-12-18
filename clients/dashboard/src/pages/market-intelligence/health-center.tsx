@@ -1,3 +1,4 @@
+import { CompanyLookup } from "@/components/market-intelligence/company-lookup";
 import {
     Activity,
     Clock3,    
@@ -125,9 +126,7 @@ export function MarketHealthCenterPage() {
     const [sortDir, ] = useState<"asc" | "desc">("desc");
     const [fiscalYearSales, setFiscalYearSales] = useState<FiscalYearSales | null>(null);
     const [isSalesDialogOpen, setIsSalesDialogOpen] = useState(false);
-    const [backfillSymbol, setBackfillSymbol] = useState("");
-    const [debouncedBackfillSymbol, setDebouncedBackfillSymbol,] = useState("");
-    const [symbolSuggestionsOpen, setSymbolSuggestionsOpen,] = useState(false);
+    const [backfillSymbol, setBackfillSymbol] = useState("");    
     const [backfillInstrumentId, setBackfillInstrumentId] = useState<number | null>(null);
     const [isScheduleOpen, setIsScheduleOpen] = useState(false);
     const [backfillFromDate, setBackfillFromDate] = useState<DateObject | null>(null);
@@ -142,15 +141,7 @@ export function MarketHealthCenterPage() {
     const [reprocessMessage, setReprocessMessage] = useState("");
     const [reprocessJobIds, setReprocessJobIds] = useState<string[]>([]);
 
-    useEffect(() => {
-    const timer = window.setTimeout(() => {
-        setDebouncedBackfillSymbol(
-            backfillSymbol.trim(),
-        );
-    }, 300);
-
-    return () => window.clearTimeout(timer);
-}, [backfillSymbol]);
+   
     
     const salesInsightRebuildMutation = useMutation({mutationFn: rebuildMissingSalesPerformanceSnapshots, });
     const companySalesRebuildMutation = useMutation({mutationFn: rebuildCompanySalesPerformanceSnapshots, });
@@ -577,79 +568,17 @@ const handleRunHoldingHistoryRebuild = () => {
     );
 };
 
-
-const normalizeSymbolForSearch = (value: string,) =>
-    value
-        .trim()
-        .replace(/ي/g, "ی")
-        .replace(/ك/g, "ک")
-        .replace(/\u200c/g, "")
-        .replace(/\s+/g, "");
-
-const searchText = normalizeSymbolForSearch(debouncedBackfillSymbol, );
-
-const matchingCompanyProfiles =  searchText.length >= 2 ? companyProfiles
-            .filter((profile) => {
-                const symbol =
-                    profile.normalizedSymbol ??
-                    normalizeSymbolForSearch(
-                        profile.symbol,
-                    );
-
-                const companyName =
-                    profile.normalizedName ??
-                    normalizeSymbolForSearch(
-                        profile.companyName ?? "",
-                    );
-
-                return (
-                    symbol.includes(searchText) ||
-                    companyName.includes(searchText)
-                );
-            })
-            .sort((a, b) => {
-                const aSymbol =
-                    a.normalizedSymbol ??
-                    normalizeSymbolForSearch(
-                        a.symbol,
-                    );
-
-                const bSymbol =
-                    b.normalizedSymbol ??
-                    normalizeSymbolForSearch(
-                        b.symbol,
-                    );
-
-                const aStarts =
-                    aSymbol.startsWith(searchText);
-
-                const bStarts =
-                    bSymbol.startsWith(searchText);
-
-                if (aStarts !== bStarts) {
-                    return aStarts ? -1 : 1;
-                }
-
-                return a.symbol.localeCompare(
-                    b.symbol,
-                    "fa",
-                );
-            })
-            .slice(0, 20)
-        : [];
-
-    const latestDailyPriceRunAt =
+const latestDailyPriceRunAt =
     companyProfiles
-        .map(x => x.lastDailyPriceRunAt)
-        .filter((x): x is string => !!x)
-        .sort()
-        .at(-1) ?? null;
+       .map(x => x.lastDailyPriceRunAt)
+       .filter((x): x is string => !!x)
+       .sort()
+       .at(-1) ?? null;
 
     console.log("CARD1 latestDailyPriceRunAt:", latestDailyPriceRunAt);
     console.log(
-    "LastDailyPriceRunAt:",
-    companyProfiles.find(x => x.lastDailyPriceRunAt)?.lastDailyPriceRunAt
-);
+       "LastDailyPriceRunAt:",
+       companyProfiles.find(x => x.lastDailyPriceRunAt)?.lastDailyPriceRunAt);
 
 console.log(
     "Latest run from API:",
@@ -1786,64 +1715,19 @@ const rule0Issues: DataQualityIssue[] =
                         {tMarket("healthCenter.backfill.description")}
                     </h2>
                 </div>
-
+                
                 <div className="-mt-3 grid gap-4 lg:grid-cols-2 lg:items-center">
 
                     <div className="grid min-w-0 gap-2 sm:grid-cols-3 sm:items-center">
 
-                        <label>
-                            <div className="relative">
-                                <input
-                                    type="text"
-                                    value={backfillSymbol}
-                                    onFocus={() =>
-                                        setSymbolSuggestionsOpen(true)
-                                    }
-                                    onChange={(event) => {
-                                        setBackfillSymbol(event.target.value);
-                                        setBackfillInstrumentId(null);
-                                        setSymbolSuggestionsOpen(true);
-                                    }}
-                                    placeholder={tMarket(
-                                        "healthCenter.backfill.symbolPlaceholder",
-                                    )}
-                                    className="h-8 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-3 text-sm outline-none transition focus:border-[var(--color-ring)]"
-                                />
-
-                                {symbolSuggestionsOpen &&
-                                    searchText.length >= 2 &&
-                                    matchingCompanyProfiles.length > 0 && (
-                                        <div className="absolute bottom-full z-50 mb-1 max-h-72 w-full overflow-y-auto rounded-lg border border-blue-900 bg-blue-100 text-red-950 shadow-xl">
-
-                                            {matchingCompanyProfiles.map((profile) => (
-                                                <button
-                                                    key={profile.instrumentId}
-                                                    type="button"
-                                                    className="flex w-full items-center justify-between gap-3 border-b px-3 py-2 text-start text-sm hover:bg-muted"
-                                                    onMouseDown={(event) =>
-                                                        event.preventDefault()
-                                                    }
-                                                    onClick={() => {
-                                                        setBackfillSymbol(profile.symbol);
-                                                        setBackfillInstrumentId(profile.instrumentId);
-                                                        setSymbolSuggestionsOpen(false);
-                                                    }}
-                                                >
-                                                    <span className="font-semibold">
-                                                        {profile.symbol}
-                                                    </span>
-
-                                                    <span className="truncate text-xs">
-                                                        {profile.companyName ?? ""}
-                                                    </span>
-                                                </button>
-                                            ))}
-
-                                        </div>
-                                    )}
-                            </div>
-                        </label>
-
+                        <CompanyLookup                        
+                            mode="all"                            
+                            value={selectedBackfillCompany ?? null}                            
+                            onChange={(company) => {                            
+                                setBackfillSymbol(company?.symbol ?? "");                            
+                                setBackfillInstrumentId(company?.instrumentId ?? null,);}}                                
+                            direction="up"                            
+                            placeholder={tMarket("healthCenter.backfill.symbolPlaceholder", )}/>
                         <label>
                             <PersianDatePicker
                                 value={backfillFromDate}

@@ -575,12 +575,14 @@ public sealed class InvestmentPortfolioProcessor(
 
                 // 4. Recalculate the current period after deletion.
                 if (updateHoldingPeriods &&
-                    sourceType == PortfolioSourceType.MonthlyActivity)
+                   (sourceType == PortfolioSourceType.MonthlyActivity ||
+                   sourceType == PortfolioSourceType.FundPortfolio))
                 {
                     IReadOnlyList<InvestmentPortfolioPosition> previousPortfolio =
                         await GetPreviousPortfolioAsync(
                             parentCompanyId.Value,
                             periodEndDate,
+                            sourceType,
                             cancellationToken);
 
                     bool holdingHistoryUpdated =
@@ -642,6 +644,7 @@ public sealed class InvestmentPortfolioProcessor(
                     await GetPreviousPortfolioAsync(
                         parentCompanyId.Value,
                         periodEndDate,
+                        sourceType,
                         cancellationToken);
 
                 await TryApplyHoldingEntryExitAsync(
@@ -936,10 +939,11 @@ public sealed class InvestmentPortfolioProcessor(
             ParseDecimal(position.EndingMarketPrice) == 0m &&
             ParseDecimal(position.IncreaseDecrease) == 0m;
     }
-    private async Task<IReadOnlyList<InvestmentPortfolioPosition>>
-        GetPreviousPortfolioAsync(
+    internal async Task<IReadOnlyList<InvestmentPortfolioPosition>>
+    GetPreviousPortfolioAsync(
         int parentCompanyId,
         string currentPeriodEndDate,
+        PortfolioSourceType sourceType,
         CancellationToken cancellationToken)
     {
         List<string> periods =
@@ -947,8 +951,7 @@ public sealed class InvestmentPortfolioProcessor(
                 .AsNoTracking()
                 .Where(x =>
                     x.ParentCompanyId == parentCompanyId &&
-                    x.SourceType ==
-                        PortfolioSourceType.MonthlyActivity)
+                    x.SourceType == sourceType)
                 .Select(x => x.PeriodEndDate)
                 .Distinct()
                 .ToListAsync(cancellationToken);
@@ -973,13 +976,11 @@ public sealed class InvestmentPortfolioProcessor(
             .AsNoTracking()
             .Where(x =>
                 x.ParentCompanyId == parentCompanyId &&
-                x.SourceType ==
-                    PortfolioSourceType.MonthlyActivity &&
-                x.PeriodEndDate ==
-                    previousPeriodEndDate)
+                x.SourceType == sourceType &&
+                x.PeriodEndDate == previousPeriodEndDate)
             .ToListAsync(cancellationToken);
     }
-    private async Task<bool> TryApplyHoldingEntryExitAsync(
+    internal async Task<bool> TryApplyHoldingEntryExitAsync(
     string parentSymbol,
     IReadOnlyList<InvestmentPortfolioPosition> previousPortfolio,
     IReadOnlyList<InvestmentPortfolioPosition> currentPortfolio,
@@ -989,6 +990,7 @@ public sealed class InvestmentPortfolioProcessor(
         var unresolvedPosition = previousPortfolio
             .Concat(currentPortfolio)
             .FirstOrDefault(x =>
+                x.AssetType == null &&
                 !x.ChildCompanyId.HasValue &&
                 x.EndingQuantity.HasValue &&
                 x.EndingQuantity.Value != 0m &&
@@ -1019,7 +1021,6 @@ public sealed class InvestmentPortfolioProcessor(
         return true;
     }
 
-
     internal async Task ApplyHoldingEntryExitAsync(
     string parentSymbol,
     IReadOnlyList<InvestmentPortfolioPosition> previousPortfolio,
@@ -1034,7 +1035,9 @@ public sealed class InvestmentPortfolioProcessor(
 
         int[] childCompanyIds = previousPortfolio
             .Concat(currentPortfolio)
-            .Where(x => x.ChildCompanyId.HasValue)
+            .Where(x =>
+                   x.AssetType == null &&
+                   x.ChildCompanyId.HasValue)
             .Select(x => x.ChildCompanyId!.Value)
             .Distinct()
             .ToArray();
@@ -1132,7 +1135,10 @@ public sealed class InvestmentPortfolioProcessor(
 
             foreach (InvestmentPortfolioPosition position in portfolio)
             {
-
+                if (position.AssetType.HasValue)
+                {
+                    continue;
+                }
                 if (PortfolioChildCompanyResolver.IsExcludedPortfolioName(
                         position.RawCompanyName))
                 {

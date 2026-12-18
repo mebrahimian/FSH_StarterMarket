@@ -15,6 +15,7 @@ using FSH.Modules.MarketIntelligence.Features.v1.Disclosures.SearchDisclosures;
 using FSH.Modules.MarketIntelligence.Features.v1.FiscalYearSales;
 using FSH.Modules.MarketIntelligence.Features.v1.Performance;
 using FSH.Modules.MarketIntelligence.Features.v1.PortfolioMatching;
+using FSH.Modules.MarketIntelligence.Features.v1.PortfolioOwnership;
 using FSH.Modules.MarketIntelligence.Features.v1.PortfolioValuation;
 using FSH.Modules.MarketIntelligence.Features.v1.PortfolioViewer;
 using FSH.Modules.MarketIntelligence.Features.v1.RealMoneyFlow;
@@ -210,6 +211,7 @@ namespace FSH.Modules.MarketIntelligence
             group.MapApproveUserPaymentEndpoint();
             group.MapGetPortfolioByDisclosureIdEndpoint();
             group.MapGetPortfolioValuationSnapshotsEndpoint();
+            group.MapGetPortfolioOwnershipNetworkEndpoint();
             group.MapGetPerformanceEndpoints();
             group.MapGetDataQualityIssuesEndpoint();
             group.MapGetCodalIncrementalScheduleEndpoint();
@@ -528,28 +530,7 @@ namespace FSH.Modules.MarketIntelligence
                 .RequirePermission(
                     MarketIntelligencePermissions.CodalOperations.Execute);
 
-            group.MapPost("/codal/capital-increase-backfill-test",
-                (IJobService jobService, IHostEnvironment environment) =>
-                {
-                    const int startPage = 299;                    
-                    const int endPage = 1;
-                    string jobId = jobService.Enqueue<CodalBackgroundJob>(
-                        environment.IsDevelopment() ? "development" : "default",
-                        job => job.RunCapitalIncreaseBackfillChunkAsync(
-                            startPage,
-                            endPage,
-                            CancellationToken.None));
-                    return Results.Ok(new
-                    {
-                        jobId,
-                        startPage,
-                        endPage,
-                        message = "Capital increase backfill queued."
-                    });
-                })
-                .RequirePermission(
-                MarketIntelligencePermissions.CodalOperations.Execute);
-            ////////////////////////////
+            
             group.MapPost("/codal/symbol-backfill", IResult
                      (CodalSymbolBackfillRequest request, IJobService jobService) =>
                 {
@@ -689,51 +670,8 @@ namespace FSH.Modules.MarketIntelligence
                 })
                 .WithName("QueueMonthlyCapitalBackfill")
                 .WithSummary("Backfills monthly registered and unregistered capital")
-                .RequireAuthorization();
-
-            group.MapPost("/codal/historical-rebuild", 
-                  IResult (IJobService jobService) =>    {
-                      string jobId = jobService.Enqueue<CodalBackgroundJob>(
-                             job => job.RunHistoricalRebuildAsync());
-
-                    return Results.Accepted(
-                        value: new
-                        {
-                            jobId,
-                            message = "Codal historical rebuild queued.",});
-                  }).WithName("QueueCodalHistoricalRebuild")
-                    .WithSummary("Queues full Codal historical rebuild from 1400/08/08 to current date")
-                    .RequirePermission(MarketIntelligencePermissions
-                            .CodalOperations
-                            .Execute);
-            group.MapPost("/codal/disclosures-only",
-                    (CodalDisclosuresOnlyRequest request, IJobService jobService) =>
-                  {
-                    if (string.IsNullOrWhiteSpace(request.FromDate) ||
-                        string.IsNullOrWhiteSpace(request.ToDate))
-                    {
-                        return Results.BadRequest(new
-                          {
-                             message = "FromDate and ToDate are required."
-                          });
-                    }
-
-                    string fromDate = request.FromDate.Trim();
-                    string toDate = request.ToDate.Trim();
-
-                    string jobId = jobService.Enqueue<CodalBackgroundJob>(
-                       job => job.RunDisclosuresOnlyAsync(fromDate, toDate));
-
-                    return Results.Accepted(value: new
-                       {
-                         jobId,
-                         message = "Disclosures-only job queued."
-                       });
-               })
-                 .WithName("QueueCodalDisclosuresOnly")
-                 .WithSummary("Collects selected Codal disclosures without processing reports")
-                 .RequirePermission(
-                MarketIntelligencePermissions.CodalOperations.Execute);
+                .RequireAuthorization();            
+            
             group.MapPost("/codal/symbol-backfill/direct", async Task<IResult> (
                   CodalSymbolBackfillRequest request,
                   [FromServices] ICodalCollectorService codalCollectorService,
@@ -965,175 +903,19 @@ namespace FSH.Modules.MarketIntelligence
                 MarketIntelligencePermissions
                 .CodalOperations
                 .Execute);
-
-            group.MapGet("/benchmark/tsetmc/test/{insCode}",
-    async Task<IResult> (
-        string insCode,
-        TsetmcBenchmarkReader reader,
-        CancellationToken cancellationToken) =>
-    {
-        IReadOnlyCollection<TsetmcBenchmarkPriceRow> rows =
-            await reader
-                .GetHistoryAsync(
-                    insCode,
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-        return Results.Ok(
-            rows
-                .OrderByDescending(x => x.TradeDate)
-                .Take(10));
-    });
+            
             group.MapPost("/benchmark/sync",
-    async Task<IResult> (
-        BenchmarkPriceCollectorService collectorService,
-        CancellationToken cancellationToken) =>
-    {
-        BenchmarkSyncResult result =
-            await collectorService
-                .SyncTsetmcIncrementalAsync(cancellationToken)
-                .ConfigureAwait(false);
-
-        return Results.Ok(result);
-    });
-            
-
-            ////////////////////
-            ///// TO DO: Remove after CompanyId + Insight pipeline is fully integrated.
-            ///////////////////////////////////
-            group.MapGet("/insights/test-sales-record", async (
-                  string symbol,
-                  string periodEndDate,
-                  SalesRecordBrokenDetector detector,
-                  CancellationToken cancellationToken) =>
-                  {
-                     SalesRecordBrokenResult? result =
-                         await detector.DetectAsync(
-                            symbol,
-                            periodEndDate,
-                            cancellationToken);
-
-                     return result is null
-                       ? Results.NotFound(
-                              new
-                                  {
-                                     symbol,
-                                     periodEndDate,
-                                     message = "No 12-month sales record was detected."
-                                  })
-                       : Results.Ok(result);
-                  })
-                  .WithName("TestSalesRecordBroken")
-                  .WithSummary("Tests the SalesRecordBroken insight detector")
-                  .RequirePermission(MarketIntelligencePermissions
-                                     .CodalOperations
-                                     .Execute);
-            group.MapGet("/companies/test-resolve", async (
-                  string symbol,
-                  ICompanyRegistry companyRegistry,
-                  CancellationToken cancellationToken) =>
-                    {
-                       CompanyIdentity? company = await companyRegistry.FindBySymbolAsync(
-                          symbol, cancellationToken);
-
-                       return company is null
-                           ? Results.NotFound(new
-                                  {
-                                     symbol,
-                                     message = "Company was not found."
-                                  })
-                           : Results.Ok(company);
-                    }).WithName("TestCompanyResolve")
-                      .WithSummary("Tests company resolution by symbol")
-                      .RequirePermission(MarketIntelligencePermissions
-                                         .CodalOperations
-                                         .Execute);
-            // TO DO: Remove after CompanyId historical backfill is completed.
-            group.MapPost("/companies/backfill-company-id",
-                async (
-                    CompanyIdBackfillService backfillService,
-                    CancellationToken cancellationToken) =>
-                {
-                    CompanyIdBackfillResult result =
-                        await backfillService.RunAsync(
-                            cancellationToken);
-
-                    return Results.Ok(result);
-                })
-                .WithName("BackfillDisclosureCompanyIds")
-                .WithSummary(
-                    "Backfills CompanyId for historical disclosures")
-                .RequirePermission(
-                    MarketIntelligencePermissions
-                        .CodalOperations
-                        .Execute);
-            group.MapGet("/portfolio/rebuild/plan",
-                async (
-                    PortfolioHistoryRebuildService rebuildService,
-                    CancellationToken cancellationToken) =>
-                {
-                    PortfolioHistoryRebuildPlan plan =
-                        await rebuildService.BuildPlanAsync(
-                            cancellationToken);
-
-                    return Results.Ok(plan);
-                })
-                .WithName("GetPortfolioRebuildPlan")
-                .WithSummary("Builds a dry-run plan for portfolio history rebuild")
-                .RequirePermission(
-                    MarketIntelligencePermissions
-                        .CodalOperations
-                        .Execute);
-            group.MapPost("/portfolio/rebuild",
                 async Task<IResult> (
-                    PortfolioHistoryRebuildService rebuildService,
-                    IJobService jobService,
+                    BenchmarkPriceCollectorService collectorService,
                     CancellationToken cancellationToken) =>
                 {
-                    PortfolioHistoryRebuildCompany[] companies =
-                        await rebuildService.BuildUniverseAsync(
-                            cancellationToken);
+                    BenchmarkSyncResult result =
+                    await collectorService
+                    .SyncTsetmcIncrementalAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                    return Results.Ok(result);
+                });
 
-                    if (companies.Length == 0)
-                    {
-                        return Results.BadRequest(
-                            new
-                            {
-                                message =
-                                    "Portfolio rebuild universe is empty."
-                            });
-                    }
-
-                    string jobId =
-                        jobService.Enqueue<PortfolioHistoryRebuildService>(
-                            service =>
-                                service.RebuildAsync(
-                                    companies,
-                                    CancellationToken.None));
-
-                    return Results.Accepted(
-                        value: new
-                        {
-                            jobId,
-                            companyCount = companies.Length,
-                            message =
-                                "Portfolio history rebuild queued."
-                        });
-                })
-                .WithName("RebuildPortfolioHistory")
-                .WithSummary(
-                    "Queues a company-by-company portfolio history rebuild")
-                .RequirePermission(
-                    MarketIntelligencePermissions
-                        .CodalOperations
-                        .Execute);
-
-            
-
-
-            //////////////////////////////
-            // End of To do Remove
-            ///////////////////////
             group.MapGet("/codal/jobs/{jobId}/status", (string jobId) =>
                 {
                     using var connection = JobStorage.Current.GetConnection();
@@ -1149,9 +931,7 @@ namespace FSH.Modules.MarketIntelligence
                                 message = "Job not found."
                             });
                     }
-
                     var state = connection.GetStateData(jobId);
-
                     return Results.Ok(
                         new
                         {
@@ -1294,63 +1074,46 @@ namespace FSH.Modules.MarketIntelligence
                     MarketIntelligencePermissions.CodalOperations.Execute);
 
             group.MapPost("/portfolio/holding-history/rebuild-all",
-    (
-        IJobService jobService,
-        [Microsoft.AspNetCore.Mvc.FromBody(
-            EmptyBodyBehavior =
-                Microsoft.AspNetCore.Mvc.ModelBinding
-                    .EmptyBodyBehavior.Allow)]
-        int[]? companyIds = null
-    ) =>
-    {
-        if (companyIds is not null &&
-            (companyIds.Length == 0 ||
-             companyIds.Any(x => x <= 0)))
-        {
-            return Results.BadRequest(new
-            {
-                message = "Invalid company IDs."
-            });
-        }
-
-        string jobId = companyIds is null
-            ? jobService.Enqueue<PortfolioHoldingHistoryBatchRebuildService>(
-                service => service.RunAsync(
-                    CancellationToken.None))
-            : jobService.Enqueue<PortfolioHoldingHistoryBatchRebuildService>(
-                service => service.RunForCompaniesAsync(
-                    companyIds,
-                    CancellationToken.None));
-
-        return Results.Accepted(
-            value: new
-            {
-                jobId,
-                companyCount = companyIds?.Distinct().Count(),
-                message = "Holding history batch rebuild queued."
-            });
-    })
-    .WithName("RebuildAllPortfolioHoldingHistories")
-    .WithSummary(
-        "Queues holding history rebuild for all eligible or selected holding companies")
-    .RequirePermission(
-        MarketIntelligencePermissions.CodalOperations.Execute);
-
-            group.MapPost("/portfolio/holding-assets/bootstrap",
-                  async (
-                          PortfolioHoldingAssetBootstrapService bootstrapService,
-                          CancellationToken cancellationToken) =>
+                (
+                    IJobService jobService,
+                    [Microsoft.AspNetCore.Mvc.FromBody(
+                    EmptyBodyBehavior =
+                        Microsoft.AspNetCore.Mvc.ModelBinding
+                        .EmptyBodyBehavior.Allow)]
+            int[]? companyIds = null
+            ) =>
+                {
+                    if (companyIds is not null &&
+                    (companyIds.Length == 0 ||
+                    companyIds.Any(x => x <= 0)))
                     {
-                       PortfolioHoldingAssetBootstrapResult result =
-                           await bootstrapService.RunAsync(cancellationToken);
-
-                  return Results.Ok(result);
-                }).WithName("BootstrapPortfolioHoldingAssets")
-                  .WithSummary("Creates portfolio holding assets from existing company aliases")
-                  .RequirePermission(MarketIntelligencePermissions
-                                     .CodalOperations
-                                     .Execute);
-            //////////////
+                        return Results.BadRequest(new
+                        {
+                            message = "Invalid company IDs."
+                        });
+                    }
+                    string jobId = companyIds is null
+                    ? jobService.Enqueue<PortfolioHoldingHistoryBatchRebuildService>(
+                        service => service.RunAsync(
+                            CancellationToken.None))
+                    : jobService.Enqueue<PortfolioHoldingHistoryBatchRebuildService>(
+                        service => service.RunForCompaniesAsync(
+                            companyIds,
+                            CancellationToken.None));
+                    return Results.Accepted(
+                        value: new
+                        {
+                            jobId,
+                            companyCount = companyIds?.Distinct().Count(),
+                            message = "Holding history batch rebuild queued."
+                        });
+                })
+                .WithName("RebuildAllPortfolioHoldingHistories")
+                .WithSummary(
+                "Queues holding history rebuild for all eligible or selected holding companies")
+                .RequirePermission(
+                MarketIntelligencePermissions.CodalOperations.Execute);
+            
             group.MapPost("/portfolio-valuation/backfill-test/{companyId:int}",
                 async Task<IResult> (
                     int companyId,
@@ -1494,6 +1257,7 @@ namespace FSH.Modules.MarketIntelligence
                .RequirePermission(MarketIntelligencePermissions
                                   .CodalOperations
                                   .Execute);
+
             group.MapPost("/portfolio-valuation/incremental-all",
                (IJobService jobService) =>
                {
@@ -1716,6 +1480,17 @@ namespace FSH.Modules.MarketIntelligence
                         TimeZone =
                             TimeZoneInfo.FindSystemTimeZoneById(
                                 "Iran Standard Time"),
+                    });
+                jobManager.AddOrUpdate(
+                    "market-intelligence-tsetmc-nightly-reconciliation",
+                    Job.FromExpression<TsetmcBackgroundJob>(
+                        job => job.RunNightlyReconciliationAsync(
+                            CancellationToken.None)),
+                    "30 23 * * 0-3,6",
+                    new RecurringJobOptions                    
+                    {
+                        TimeZone = TimeZoneInfo.FindSystemTimeZoneById(
+                            "Iran Standard Time"),
                     });
 
             }
