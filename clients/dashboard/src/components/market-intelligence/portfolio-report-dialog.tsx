@@ -1,4 +1,6 @@
 import { useTranslation } from "react-i18next";
+import { useQuery } from "@tanstack/react-query";
+import { PortfolioNetwork } from "@/components/market-intelligence/portfolio-network";
 
 import {
     useRef,
@@ -8,6 +10,7 @@ import {
 import {
     PortfolioAuditStatus,
     PortfolioSourceType,
+    getPortfolioOwnershipNetwork,
 } from "@/api/market-intelligence";
 
 import type {
@@ -18,6 +21,7 @@ import type {
 type PortfolioReportDialogProps = {
     open: boolean;
     parentCompanyName: string;
+    parentCompanySymbol?: string | null;
     report: PortfolioReport | null;
     onClose: () => void;
     onPrevious?: () => void;
@@ -30,6 +34,7 @@ export function PortfolioReportDialog({
     report,
     onClose,
     parentCompanyName,
+    parentCompanySymbol,
     onPrevious,
     onNext,
     onNavigate,
@@ -108,6 +113,32 @@ export function PortfolioReportDialog({
 
         windowDragRef.current = null;
     };
+
+    const [graphDisclosureId, setGraphDisclosureId] =
+        useState<string | null>(null);
+
+    const isFa = numberLocale === "fa-IR";
+    const networkMode = report?.sourceType === PortfolioSourceType.FundPortfolio
+        ? "fund" : "portfolio";
+    const networkCompanyId = report?.parentCompanyId ?? 0;
+    const canShowGraph = Boolean(
+        open && report && report.isLatestPortfolio &&
+        networkCompanyId > 0 &&
+        (report.sourceType === PortfolioSourceType.MonthlyActivity ||
+            report.sourceType === PortfolioSourceType.FundPortfolio)
+    );
+    const showGraph = canShowGraph &&
+        graphDisclosureId === report?.disclosureId;
+
+    const networkQuery = useQuery({
+        queryKey: [
+            "market-intelligence", "portfolio-ownership-network",
+            networkCompanyId, networkMode, report?.periodEndDate,
+        ],
+        queryFn: () => getPortfolioOwnershipNetwork(networkCompanyId, networkMode),
+        enabled: showGraph,
+        retry: false,
+    });
 
     if (!open || !report) {
         return null;
@@ -206,10 +237,11 @@ export function PortfolioReportDialog({
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerUp}
-                className="relative flex min-h-[64px] touch-none select-none items-center justify-center border-b border-[var(--color-border)] px-4 py-2 cursor-grab active:cursor-grabbing"
+                dir="ltr"
+                className="relative grid min-h-[64px] grid-cols-2 items-center gap-2 touch-none select-none border-b border-[var(--color-border)] px-4 py-2 cursor-grab active:cursor-grabbing lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]"
             >
                 {/* Right side: Previous / Next + Monthly / Financial */}
-                <div className="absolute right-3 flex items-center gap-2">
+                <div dir={i18n.dir()} className="col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-2 justify-self-end lg:col-start-3">
                     <div className="flex items-center overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] shadow-xs">
                         <button
                             type="button"
@@ -316,12 +348,17 @@ export function PortfolioReportDialog({
                 </div>
 
                 {/* Center: report title */}
-                <div className="max-w-[420px] text-center">
-                    <div className="font-semibold">
-                        {tMarket("portfolioViewer.title")}
-                        {parentCompanyName
-                            ? ` - ${parentCompanyName}`
-                            : ""}
+                <div dir={i18n.dir()} className="col-span-2 row-start-2 min-w-0 text-center lg:col-span-1 lg:col-start-2 lg:row-start-1">
+                    <div className="font-semibold">                    
+                        {tMarket("portfolioViewer.title")}                        
+                        {parentCompanySymbol && (                        
+                          <span className="mx-1 font-bold text-sky-600 dark:text-sky-400">
+                              ({parentCompanySymbol})
+                          </span>
+                        )}                        
+                        {parentCompanyName                        
+                           ? ` ${parentCompanyName}`                           
+                           : ""}                           
                     </div>
 
                     <div className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
@@ -356,8 +393,8 @@ export function PortfolioReportDialog({
                     </div>
                 </div>
 
-                {/* Left side: Audit status + Close */}
-                <div className="absolute left-3 flex items-center gap-2">
+                {/* Left side: View tabs + Audit status + Close */}
+                <div dir={i18n.dir()} className="col-start-1 row-start-1 flex flex-wrap items-center gap-2 justify-self-start">
                     {isFinancial && (
                         <div className="flex items-center gap-1 rounded-lg bg-[var(--color-muted)] p-1">
                             <button
@@ -432,12 +469,78 @@ export function PortfolioReportDialog({
                         </div>
                     )}
 
+                    <div
+    onPointerDown={(event) => event.stopPropagation()}
+    className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-sky-500/25 bg-[var(--color-background)] p-1 shadow-sm dark:border-sky-400/30"
+>
+    <button
+        type="button"
+        aria-pressed={!showGraph}
+        onClick={() => setGraphDisclosureId(null)}
+        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 ${
+            !showGraph
+                ? "border-sky-400 bg-gradient-to-br from-sky-500 to-blue-700 text-white shadow-[0_3px_10px_rgba(14,165,233,0.35)]"
+                : "border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300"
+        }`}
+    >
+        <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.7}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            className="size-[17px] shrink-0"
+        >
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M3 9h18M3 14.5h18M10 9v11" />
+        </svg>
+
+        {tMarket("portfolioViewer.tabs.tableView", {
+            defaultValue: isFa ? "نمایش جدولی" : "Table view",
+        })}
+    </button>
+
+    <button
+        type="button"
+        aria-pressed={showGraph}
+        disabled={!canShowGraph}
+        onClick={() => setGraphDisclosureId(report.disclosureId)}
+        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-all duration-200 enabled:hover:-translate-y-0.5 enabled:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-40 ${
+            showGraph
+                ? "border-violet-400 bg-gradient-to-br from-violet-500 via-indigo-600 to-purple-700 text-white shadow-[0_3px_12px_rgba(139,92,246,0.45)]"
+                : canShowGraph
+                    ? "border-violet-300 bg-gradient-to-br from-violet-50 to-fuchsia-100 text-violet-800 shadow-[0_2px_8px_rgba(139,92,246,0.18)] hover:from-violet-100 hover:to-fuchsia-200 dark:border-violet-400/40 dark:from-violet-950 dark:to-indigo-950 dark:text-violet-200"
+                    : "border-transparent bg-[var(--color-muted)] text-[var(--color-muted-foreground)]"
+        }`}
+    >
+        <svg
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            className="size-[19px] shrink-0"
+        >
+            <circle cx="8" cy="8" r="5" fill="currentColor" />
+            <circle cx="17.5" cy="6" r="3" fill="currentColor" opacity="0.65" />
+            <circle cx="17" cy="16" r="4.5" fill="currentColor" opacity="0.85" />
+            <circle cx="6" cy="18" r="2.5" fill="currentColor" opacity="0.65" />
+        </svg>
+
+        {tMarket("portfolioViewer.tabs.graphView", {
+            defaultValue: isFa ? "نمایش گرافیکی" : "Graphical view",
+        })}
+    </button>
+</div>
+
                     <button
                         type="button"
                         onPointerDown={(event) =>
                             event.stopPropagation()
                         }
-                        onClick={onClose}
+                        onClick={() => {
+                            setGraphDisclosureId(null);
+                            onClose();
+                        }}
                         className="grid size-8 place-items-center rounded-md text-xl leading-none text-[var(--color-muted-foreground)] hover:bg-[var(--color-muted)]"
                         aria-label={tMarket("actions.close")}
                         title={tMarket("actions.close")}
@@ -446,7 +549,7 @@ export function PortfolioReportDialog({
                     </button>
                 </div>
             </div>
-            <div className="max-h-[78vh] overflow-auto p-4">
+            <div className="max-h-[calc(100dvh-100px)] overflow-auto p-4">
                 <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_2fr_2fr_1fr_1fr_1fr]">
                     <SummaryCard
                         label={tMarket(
@@ -531,101 +634,127 @@ export function PortfolioReportDialog({
                         />
                     </div>
                 )}
-                <div className="overflow-x-auto rounded-lg border border-[var(--color-border)]">
-                    <table className="w-full min-w-[1000px] border-collapse text-center text-sm">
-                        <thead>
-                            <tr className="border-b bg-[var(--color-muted)]/40 text-xs font-semibold text-[var(--color-muted-foreground)]">
-                                <th className="px-3 py-2 text-right">
-                                    شرکت
-                                </th>
+                {!canShowGraph && (
+                        <p className="mb-3 text-xs text-[var(--color-muted-foreground)]">
+                            {tMarket("portfolioViewer.graph.latestOnly", {
+                                defaultValue: isFa
+                                    ? "نمایش گرافیکی فعلاً برای آخرین گزارش ماهانه یا صندوق فعال است."
+                                    : "Graphical view is currently available for the latest monthly or fund report.",
+                            })}
+                        </p>
+                    )}
 
-                                <th className="px-3 py-2">
-                                    نوع
-                                </th>
+                {showGraph ? (
+                    <div className="space-y-2">
+                        {networkQuery.isError ? (
+                            <div className="rounded-lg border p-4 text-center text-sm text-[var(--color-destructive)]">
+                                {tMarket("portfolioViewer.graph.loadError", {
+                                    defaultValue: isFa
+                                        ? "دریافت اطلاعات نمودار ممکن نشد."
+                                        : "Unable to load portfolio chart.",
+                                })}
+                                <button
+                                    type="button"
+                                    onClick={() => void networkQuery.refetch()}
+                                    className="ms-2 underline"
+                                >
+                                    {tMarket("portfolioViewer.graph.retry", {
+                                        defaultValue: isFa ? "تلاش مجدد" : "Retry",
+                                    })}
+                                </button>
+                            </div>
+                        ) : !networkQuery.data ? (
+                            <div className="rounded-lg border p-6 text-center text-sm text-[var(--color-muted-foreground)]">
+                                {tMarket("portfolioViewer.graph.loading", {
+                                    defaultValue: isFa ? "در حال دریافت اطلاعات نمودار..." : "Loading chart...",
+                                })}
+                            </div>
+                        ) : networkQuery.data.companyId !== report.parentCompanyId ||
+                            networkQuery.data.periodEndDate !== report.periodEndDate ? (
+                            <div className="rounded-lg border p-4 text-center text-sm text-[var(--color-muted-foreground)]">
+                                {tMarket("portfolioViewer.graph.periodMismatch", {
+                                    defaultValue: isFa
+                                        ? "نمودار منطبق با دوره این گزارش موجود نیست."
+                                        : "No chart is available for this report period.",
+                                })}
+                            </div>
+                        ) : (
+                            <>
+                                <p className="text-xs text-[var(--color-muted-foreground)]">
+                                    {tMarket("portfolioViewer.graph.basisNote", {
+                                        defaultValue: isFa
+                                            ? "نمودار بر مبنای ارزش بازار شناخته‌شده در Snapshot مالکیت است؛ ممکن است با مبالغ گزارش کدال یا ارزش روز متفاوت باشد."
+                                            : "The chart uses known market values in the ownership snapshot, which may differ from reported or current values.",
+                                    })}
+                                </p>
+                                <PortfolioNetwork
+                                    key={report.disclosureId}
+                                    data={networkQuery.data}
+                                    showHeader={false}
+                                    language={i18n.resolvedLanguage ?? i18n.language}
+                                />
+                            </>
+                        )}
+                    </div>
+                ) : (
+                    <div className="overflow-x-auto rounded-lg border border-[var(--color-border)]">
+                        <table className="w-full min-w-[1000px] border-collapse text-center text-sm">
+                            <thead>
+                                <tr className="border-b bg-[var(--color-muted)]/40 text-xs font-semibold text-[var(--color-muted-foreground)]">
+                                    <th className="px-3 py-2 text-right">
+                                        شرکت
+                                    </th>
 
-                                <th className="px-3 py-2">
-                                    درصد مالکیت
-                                </th>
+                                    <th className="px-3 py-2">
+                                        نوع
+                                    </th>
 
-                                <th className="px-3 py-2">
-                                    تعداد پایان دوره
-                                </th>
+                                    <th className="px-3 py-2">
+                                        درصد مالکیت
+                                    </th>
 
-                                <th className="px-3 py-2">
-                                    بهای تمام‌شده
-                                </th>
+                                    <th className="px-3 py-2">
+                                        تعداد پایان دوره
+                                    </th>
 
-                                <th className="px-3 py-2">
-                                    ارزش بازار
-                                </th>
+                                    <th className="px-3 py-2">
+                                        بهای تمام‌شده
+                                    </th>
 
-                                <th className="px-3 py-2">
-                                    بهای هر سهم
-                                </th>
+                                    <th className="px-3 py-2">
+                                        ارزش بازار
+                                    </th>
 
-                                <th className="px-3 py-2">
-                                    قیمت بازار
-                                </th>
-                            </tr>
-                        </thead>
+                                    <th className="px-3 py-2">
+                                        بهای هر سهم
+                                    </th>
 
-                        <tbody>
-                            {listedPositions.length > 0 && (
-                                <>
-                                    <PortfolioGroupHeader
-                                        title={tMarket(
-                                            "portfolioViewer.groups.listedInvestments",
-                                        )}
-                                        countLabel={tMarket(
-                                            "portfolioViewer.groups.countItems",
-                                            {
-                                                count:
-                                                    listedPositions.length.toLocaleString(
-                                                        numberLocale,
-                                                    ),
-                                            },
-                                        )}
-                                        isListed
-                                    />
+                                    <th className="px-3 py-2">
+                                        قیمت بازار
+                                    </th>
+                                </tr>
+                            </thead>
 
-                                    {listedPositions.map(
-                                        (position) => (
-                                            <PortfolioRow
-                                                key={position.id}
-                                                position={position}
-                                                locale={numberLocale}
-                                                listedLabel={tMarket(
-                                                    "portfolioViewer.types.listed",
-                                                )}
-                                                unlistedLabel={tMarket(
-                                                    "portfolioViewer.types.unlisted",
-                                                )}
-                                            />
-                                        ),
-                                    )}
-                                </>
-                            )}
-
-                            {unlistedPositions.length >
-                                0 && (
+                            <tbody>
+                                {listedPositions.length > 0 && (
                                     <>
-                                    <PortfolioGroupHeader
-                                        title={tMarket(
-                                            "portfolioViewer.groups.unlistedInvestments",
-                                        )}
-                                        countLabel={tMarket(
-                                            "portfolioViewer.groups.countItems",
-                                            {
-                                                count:
-                                                    unlistedPositions.length.toLocaleString(
-                                                        numberLocale,
-                                                    ),
-                                            },
-                                        )}
-                                        isListed={false}
-                                    />
+                                        <PortfolioGroupHeader
+                                            title={tMarket(
+                                                "portfolioViewer.groups.listedInvestments",
+                                            )}
+                                            countLabel={tMarket(
+                                                "portfolioViewer.groups.countItems",
+                                                {
+                                                    count:
+                                                        listedPositions.length.toLocaleString(
+                                                            numberLocale,
+                                                        ),
+                                                },
+                                            )}
+                                            isListed
+                                        />
 
-                                        {unlistedPositions.map(
+                                        {listedPositions.map(
                                             (position) => (
                                                 <PortfolioRow
                                                     key={position.id}
@@ -642,9 +771,47 @@ export function PortfolioReportDialog({
                                         )}
                                     </>
                                 )}
-                        </tbody>
-                    </table>
-                </div>
+
+                                {unlistedPositions.length >
+                                    0 && (
+                                        <>
+                                        <PortfolioGroupHeader
+                                            title={tMarket(
+                                                "portfolioViewer.groups.unlistedInvestments",
+                                            )}
+                                            countLabel={tMarket(
+                                                "portfolioViewer.groups.countItems",
+                                                {
+                                                    count:
+                                                        unlistedPositions.length.toLocaleString(
+                                                            numberLocale,
+                                                        ),
+                                                },
+                                            )}
+                                            isListed={false}
+                                        />
+
+                                            {unlistedPositions.map(
+                                                (position) => (
+                                                    <PortfolioRow
+                                                        key={position.id}
+                                                        position={position}
+                                                        locale={numberLocale}
+                                                        listedLabel={tMarket(
+                                                            "portfolioViewer.types.listed",
+                                                        )}
+                                                        unlistedLabel={tMarket(
+                                                            "portfolioViewer.types.unlisted",
+                                                        )}
+                                                    />
+                                                ),
+                                            )}
+                                        </>
+                                    )}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
             </div>
         </div>
     );

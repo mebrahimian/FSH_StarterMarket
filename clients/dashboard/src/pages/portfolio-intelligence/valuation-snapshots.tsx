@@ -50,6 +50,7 @@ export default function PortfolioValuationSnapshotsPage() {
     const [error, setError] = useState<string | null>(null);
     const [selectedReport, setSelectedReport] = useState<PortfolioReport | null>(null);
     const [selectedCompanyName, setSelectedCompanyName] = useState("");
+    const [selectedCompanySymbol, setSelectedCompanySymbol] = useState("");
     const [detailsLoadingId, setDetailsLoadingId] = useState<string | null>(null);
     const [detailsError, setDetailsError] = useState<string | null>(null);
     const detailRequestId = useRef(0);
@@ -208,7 +209,7 @@ const totalCount = data?.totalCount ?? 0;
             setSelectedCompanyName(
                 item.companyName ?? item.symbol ?? "",
             );
-
+            setSelectedCompanySymbol(item.symbol ?? "");
             setSelectedReport(report);
         } catch {
             if (requestId === detailRequestId.current) {
@@ -653,7 +654,7 @@ const totalCount = data?.totalCount ?? 0;
                          >
                              {tMarket("portfolioValuation.last")}
                          </button>
-</div>
+                    </div>
                 </div>
             </div>
 
@@ -665,6 +666,7 @@ const totalCount = data?.totalCount ?? 0;
                 open={selectedReport !== null}
                 report={selectedReport}
                 parentCompanyName={selectedCompanyName}
+                parentCompanySymbol={selectedCompanySymbol}
                 onClose={() => {
                     detailRequestId.current += 1;
                     setSelectedReport(null);

@@ -141,6 +141,7 @@ export const PortfolioSourceType = {
     None: 0,
     MonthlyActivity: 1,
     FinancialStatement: 2,
+    FundPortfolio: 3,
 } as const;
 
 export type PortfolioSourceType = (typeof PortfolioSourceType)[keyof typeof PortfolioSourceType];
@@ -1364,6 +1365,53 @@ export function reprocessCodalDisclosures(
             body: JSON.stringify(tracingNos),
         },
     );
+}
+
+export interface PortfolioNetworkData {
+    companyId: number;
+    symbol: string | null;
+    companyName: string;
+    periodEndDate: string;
+    totalMarketValue: number | null;
+    totalHoldingCount: number;
+    valuedHoldingCount: number;
+    holdings: PortfolioNetworkHolding[];
+}
+
+export function getPortfolioOwnershipNetwork(
+    companyId: number,
+    mode: "portfolio" | "fund" = "portfolio",
+): Promise<PortfolioNetworkData> {
+    return apiFetch<PortfolioNetworkData>(
+        `/api/v1/marketintelligence/portfolio/ownership/network?companyId=${companyId}&mode=${mode}`,
+    );
+}
+
+export interface PortfolioNetworkHolding {
+    holdingAssetId: number;
+    listedCompanyId: number | null;
+    unlistedCompanyId: number | null;
+    symbol: string | null;
+    companyName: string;
+
+    industryId: string | null;
+    industryName: string | null;
+    industryGroupId: string | null;
+    industryGroupName: string | null;
+
+    quantity: number;
+    ownershipPercent: number | null;
+
+    price: number | null;
+    priceTradeDate: string | null;
+
+    marketValue: number | null;
+    weightPercent: number | null;
+
+    monthlyChangePercent: number | null;
+    annualChangePercent: number | null;
+
+    movementType: number;
 }
 
 
