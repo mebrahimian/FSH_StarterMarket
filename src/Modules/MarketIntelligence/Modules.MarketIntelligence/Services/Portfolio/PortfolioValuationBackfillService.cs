@@ -6,6 +6,7 @@ using FSH.Modules.MarketIntelligence.Services.Insights;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Modules.MarketIntelligence.Domain;
+using FSH.Modules.MarketIntelligence.Domain.Enums;
 using System.Data.Common;
 
 namespace FSH.Modules.MarketIntelligence.Services.Portfolio;
@@ -65,22 +66,35 @@ public sealed class PortfolioValuationBackfillService(
                 DateOnly.FromDateTime(
                     r.PublishDateTime.Value) <= evaluationDate)
             .ToList();
+        var fundCompanyIds = await dbContext
+            .InvestmentPortfolioPositions
+            .AsNoTracking()
+            .Where(p =>
+                p.SourceType == PortfolioSourceType.FundPortfolio &&
+                eligibleCompanyIds.Contains(p.ParentCompanyId))
+            .Select(p => p.ParentCompanyId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
         var disclosuresByTracingNo =
-    await dbContext.Disclosures
-        .AsNoTracking()
-        .Where(x => x.Let == 58 && 
-        (!x.CompanyId.HasValue || eligibleCompanyIds.Contains(x.CompanyId.Value)))
-        .Select(x => new
-        {
-            x.TracingNo,
-            x.PreviousVersionTracingNo,
-            x.CompanyId,
-            x.PublishDateTime,
-            x.Title
-        })
-        .ToDictionaryAsync(
-            x => x.TracingNo,
-            cancellationToken);
+            await dbContext.Disclosures
+            .AsNoTracking()
+            .Where(x =>
+              (x.Let == 58 || (x.Let == null &&
+                               x.CompanyId.HasValue &&
+                               fundCompanyIds.Contains(x.CompanyId.Value))) &&
+              (!x.CompanyId.HasValue || eligibleCompanyIds.Contains(x.CompanyId.Value)))
+            .Select(x => new
+            {
+                x.TracingNo,
+                x.PreviousVersionTracingNo,
+                x.CompanyId,
+                x.PublishDateTime,
+                x.Title
+            })
+            .ToDictionaryAsync(
+                x => x.TracingNo,
+                cancellationToken);
 
         DateTime? GetFirstPublication(
             PortfolioValuationReportRef report)
@@ -268,12 +282,13 @@ public sealed class PortfolioValuationBackfillService(
                             .First();
 
                         var valuation =
-                            await calculatorService.CalculateAsync(
-                                companyGroup.Key,
-                                period.PeriodEndDate,
-                                report.DisclosureId,
-                                valuationDate,
-                                cancellationToken);
+                           await calculatorService.CalculateAsync(
+                               companyGroup.Key,
+                               period.PeriodEndDate,
+                               report.DisclosureId,
+                               valuationDate,
+                               useCurrentCapital: !isHistorical,
+                               cancellationToken: cancellationToken);
 
                         previousSnapshot =
                             await snapshotService.RebuildPeriodAsync(

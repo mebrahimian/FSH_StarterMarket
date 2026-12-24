@@ -5,7 +5,9 @@ import {
   ChevronDown,
   PanelLeftClose,
   PanelLeftOpen,
+  LockKeyhole,
 } from "lucide-react";
+import { usePremiumAccess } from "@/auth/use-premium-access";
 import { cn } from "@/lib/cn";
 import { useAuth } from "@/auth/use-auth";
 import {
@@ -206,8 +208,9 @@ export function SidebarNavBody({
   onNavigate?: () => void;
 }) {
   // Hide nav entries the current (or impersonated) user lacks permission for,
-  // so they can't navigate to a page the API will reject with 403.
+  // so they can't navigate to a page the API will reject witAccordionSectionAccordionSection 403.
   const { user } = useAuth();
+  const { canAccessPremium } = usePremiumAccess();
   const perms = user?.permissions ?? [];
   const navTop = visibleItems(topNavTop, perms);
   const navSections = visibleSections(perms);
@@ -238,6 +241,7 @@ export function SidebarNavBody({
                 setOpenSection((cur) => (cur === section.id ? null : section.id))
               }
               onNavigate={onNavigate}
+              canAccessPremium={canAccessPremium}
             />
           ))}
         </div>
@@ -257,13 +261,14 @@ export function SidebarNavBody({
                 />
               )}
               <div className="space-y-0.5">
-                {section.items.map((item) => (
+                {[...section.items, ...(section.plannedItems ?? [])].map((item) => (
                   <NavItemLink
                     key={item.to}
                     item={item}
                     collapsed
                     indent={false}
                     onNavigate={onNavigate}
+                    canAccessPremium={canAccessPremium}
                   />
                 ))}
               </div>
@@ -294,16 +299,18 @@ export function SidebarNavBody({
 // ────────────────────────────────────────────────────────────────────────
 
 function AccordionSection({
-  section,
-  isOpen,
-  onToggle,
-  onNavigate,
+    section,
+    isOpen,
+    onToggle,
+    onNavigate,
+    canAccessPremium,
 }: {
-  section: NavSection;
-  isOpen: boolean;
-  onToggle: () => void;
-  onNavigate?: () => void;
-    }) {
+    section: NavSection;
+    isOpen: boolean;
+    onToggle: () => void;
+    onNavigate?: () => void;
+    canAccessPremium: boolean;
+}) {
   const { t } = useTranslation("navigation");
 
   const sectionCaption =
@@ -311,6 +318,10 @@ function AccordionSection({
             ? t(section.captionKey)
             : section.caption;
   const SectionIcon = section.icon;
+  const isPremiumLocked =
+    !canAccessPremium &&
+    section.items.every(item => item.requiresPremium === true);
+
   return (
     <div
       className={cn(
@@ -352,6 +363,12 @@ function AccordionSection({
               <span className="flex-1 truncate">
                   {sectionCaption}
               </span>
+        {isPremiumLocked && (        
+           <LockKeyhole
+               className="size-4 shrink-0 text-amber-500"
+               aria-hidden
+           />)}
+
         <ChevronDown
           aria-hidden
           className={cn(
@@ -389,8 +406,15 @@ function AccordionSection({
                 : "opacity-0 duration-[var(--duration-fast)]",
             )}
           >
-            {section.items.map((item) => (
-              <NavItemLink key={item.to} item={item} collapsed={false} indent onNavigate={onNavigate} />
+            {[...section.items, ...(section.plannedItems ?? [])].map((item) => (
+              <NavItemLink
+    key={item.to}
+    item={item}
+    collapsed={false}
+    indent
+    onNavigate={onNavigate}
+    canAccessPremium={canAccessPremium}
+/>
             ))}
           </div>
         </div>
@@ -406,20 +430,18 @@ function AccordionSection({
 // ────────────────────────────────────────────────────────────────────────
 
 function NavItemLink({
-  item,
-  collapsed,
-  indent,
-  onNavigate,
+    item,
+    collapsed,
+    indent,
+    onNavigate,
+    canAccessPremium = false,
 }: {
-  item: NavSpec;
-  collapsed: boolean;
-  /** Adds a small left padding so accordion items align under the
-   *  section caption with breathing room. Not applied to top-level. */
-  indent: boolean;
-  /** Fired after the link click. Used by the mobile sheet to close
-   *  itself once the user navigates somewhere. */
-  onNavigate?: () => void;
-    }) {
+    item: NavSpec;
+    collapsed: boolean;
+    indent: boolean;
+    onNavigate?: () => void;
+    canAccessPremium?: boolean;
+}) {
   const { t } = useTranslation("navigation");
 
   const itemLabel =
@@ -427,6 +449,60 @@ function NavItemLink({
             ? t(item.labelKey)
             : item.label;
   const Icon = item.icon;
+  if (item.requiresPremium && !canAccessPremium) {
+    return (
+        <div
+            role="link"
+            aria-disabled="true"
+            title={itemLabel}
+            aria-label={itemLabel}
+            className={cn(
+                "relative flex h-9 items-center gap-3 rounded-md",
+                "cursor-not-allowed text-sm font-medium",
+                "text-muted-foreground",
+                collapsed ? "justify-center px-0" : "px-3",
+            )}
+        >
+            <Icon className="size-4 shrink-0" />
+
+            {!collapsed && (
+                <span className="flex-1 truncate">
+                    {itemLabel}
+                </span>
+            )}
+
+            <LockKeyhole
+                className={cn(
+                    "shrink-0 text-amber-500",
+                    collapsed
+                        ? "absolute end-0 top-0 size-3"
+                        : "size-4",
+                )}
+            />
+        </div>
+    );
+}
+
+  if (item.comingSoon) {
+    const comingSoonLabel = `${itemLabel} — ${t("items.fundComingSoon")}`;
+    return (
+      <div
+        role="link"
+        aria-disabled="true"
+        title={comingSoonLabel}
+        aria-label={comingSoonLabel}
+        className={cn(
+          "relative flex h-9 items-center gap-3 rounded-md text-sm font-medium",
+          "cursor-not-allowed text-[var(--color-muted-foreground)] opacity-70",
+          collapsed ? "justify-center px-0" : "px-3",
+        )}
+      >
+        <Icon className="size-4 shrink-0" aria-hidden />
+        {!collapsed && <span className="flex-1 truncate">{itemLabel}</span>}
+      </div>
+    );
+  }
+
   return (
     <NavLink
       to={item.to}

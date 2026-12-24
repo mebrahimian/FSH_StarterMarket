@@ -15,7 +15,8 @@ namespace FSH.Modules.MarketIntelligence.Services.Codal.Funds;
 public sealed class FundCapitalProcessor(
     CodalReportHtmlDownloader downloader,
     MarketIntelligenceDbContext dbContext,
-    ILogger<FundCapitalProcessor> logger) : ICodalDisclosureProcessor
+    ILogger<FundCapitalProcessor> logger,
+    InstrumentTypes instrumentTypes) : ICodalDisclosureProcessor
 {
     public bool CanProcess(Disclosure disclosure)
     {
@@ -48,12 +49,15 @@ public sealed class FundCapitalProcessor(
             return;
         }
 
-        bool isFund = await dbContext.Database.SqlQuery<int>($"""
-            SELECT CompanyId AS [Value]
-            FROM marketintelligence.CompanyProfileView
-            WHERE CompanyId = {companyId.Value} AND YVal = N'305'
-            """).AnyAsync(cancellationToken);
+        string? yVal = await dbContext.Database
+            .SqlQuery<string>($"""
+                SELECT YVal AS [Value]
+                FROM marketintelligence.CompanyProfileView
+                WHERE CompanyId = {companyId.Value}
+                """)
+            .FirstOrDefaultAsync(cancellationToken);
 
+        bool isFund = instrumentTypes.IsFund(yVal);
         if (!isFund)
         {
             return;

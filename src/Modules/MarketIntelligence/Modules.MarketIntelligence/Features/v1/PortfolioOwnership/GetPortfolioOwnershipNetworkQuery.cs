@@ -15,7 +15,8 @@ public sealed record PortfolioOwnershipNetworkDto(
     decimal? TotalMarketValue,
     int TotalHoldingCount,
     int ValuedHoldingCount,
-    IReadOnlyList<PortfolioOwnershipNetworkItemDto> Holdings);
+    IReadOnlyList<PortfolioOwnershipNetworkItemDto> Holdings,
+    decimal? TotalEffectiveValue = null);
 
 public sealed record PortfolioOwnershipNetworkItemDto(
     int HoldingAssetId,
@@ -35,4 +36,10 @@ public sealed record PortfolioOwnershipNetworkItemDto(
     decimal? WeightPercent,
     decimal? MonthlyChangePercent,
     decimal? AnnualChangePercent,
-    int MovementType);
+    int MovementType,
+    decimal? ReportedMarketValue = null,
+    decimal? CostValue = null,
+    decimal? EffectiveValue = null,
+    decimal? EffectiveWeightPercent = null,
+    string? ValuationBasis = null,
+    bool IsListed = false);

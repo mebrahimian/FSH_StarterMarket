@@ -63,6 +63,7 @@
     "analyticsMaintenance": {
       "title": "Analytics Maintenance",
       "description": "Calculate and create missing monthly sales performance snapshots.",
+      "fundDescription": "Compare the current portfolio value of investment funds with the market price of their units",
       "rebuildMissing": "Rebuild Missing Insights",
       "rebuildCompany": "rebuild Sales Company",
       "rebuildingCompany": "rebuilding Sales Company",
@@ -192,6 +193,7 @@
       "sharePrice": "Market Price"
     },
     "resultsTitle": "Investment Companies",
+    "fundResultsTitle": "Investment Funds",
     "totalCount": "Total",
     "columns": {
       "symbol": "Symbol",

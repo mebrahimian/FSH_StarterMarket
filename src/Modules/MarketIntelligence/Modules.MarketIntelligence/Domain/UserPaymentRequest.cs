@@ -95,7 +95,7 @@ public sealed class UserPaymentRequest : BaseEntity<Guid>
         if (amount != expectedAmount)
             throw new ArgumentException(
                 "Amount must equal the remaining payable amount.");
-        if (!Enum.IsDefined(requestType))
+        if (!System.Enum.IsDefined(requestType))
             throw new ArgumentOutOfRangeException(nameof(requestType));
         return new UserPaymentRequest
         {

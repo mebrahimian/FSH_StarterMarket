@@ -1,4 +1,4 @@
-﻿using ExcelDataReader;
+using ExcelDataReader;
 using Microsoft.Extensions.Configuration;
 using System.Globalization;
 using System.Net;
@@ -50,6 +50,9 @@ public sealed partial class FundPortfolioReader(
             $"Fund: HTML total elapsed {totalWatch.Elapsed.TotalSeconds:F2}s");
 
         var links = new HashSet<string>(
+    StringComparer.OrdinalIgnoreCase);
+
+        var excelLinks = new HashSet<string>(
             StringComparer.OrdinalIgnoreCase);
 
         foreach (string row in Regex.Matches(
@@ -60,29 +63,49 @@ public sealed partial class FundPortfolioReader(
             TimeSpan.FromSeconds(5))
             .Select(match => match.Value))
         {
-            string normalized = Normalize(
-                WebUtility.HtmlDecode(row));
-
-            if (!normalized.Contains("پرتفوی", StringComparison.Ordinal) &&
-                !normalized.Contains("پورتفوی", StringComparison.Ordinal))
-            {
-                continue;
-            }
+            string decodedRow = WebUtility.HtmlDecode(row);
+            string normalized = Normalize(decodedRow);
 
             Match link = Regex.Match(
-                WebUtility.HtmlDecode(row),
+                decodedRow,
                 @"[""'](?<url>[^""'<>\s]*DownloadFile\.aspx\?[^""'<>\s]+)[""']",
                 RegexOptions.IgnoreCase |
                 RegexOptions.CultureInvariant,
                 TimeSpan.FromSeconds(5));
 
-            if (link.Success)
+            if (!link.Success)
             {
-                links.Add(WebUtility.HtmlDecode(
-                    link.Groups["url"].Value));
+                continue;
+            }
+
+            string url = WebUtility.HtmlDecode(
+                link.Groups["url"].Value);
+
+            if (decodedRow.Contains(
+                    "/xls.gif",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                excelLinks.Add(url);
+            }
+
+            if (normalized.Contains(
+                    "پرتفوی", StringComparison.Ordinal) ||
+                normalized.Contains(
+                    "پورتفوی", StringComparison.Ordinal))
+            {
+                links.Add(url);
             }
         }
 
+        // Fallback: use the only Excel attachment
+        // when no portfolio attachment is identified by description.
+        if (links.Count == 0 && excelLinks.Count == 1)
+        {
+            links.Add(excelLinks.Single());
+
+            Console.WriteLine(
+    $"Fund: Single Excel attachment selected by fallback. Count={excelLinks.Count}");
+        }
         Console.WriteLine($"Fund: Attachment links found: {links.Count}");
 
         if (links.Count != 1)
@@ -142,6 +165,8 @@ public sealed partial class FundPortfolioReader(
         var allPositions = new List<FundPortfolioRow>();
         var allBankDeposits = new List<FundBankDepositRow>();
         var allValuationAdjustments = new List<FundValuationAdjustmentRow>();
+        var availableSheets = new List<string>();
+        var incomeResults = new List<FundIncomeReadResult>();
         string? reportPeriodEndDate = null;
         string? coverPeriodEndDate = null;
         decimal? reportedTotalQuantity = null;
@@ -156,22 +181,93 @@ public sealed partial class FundPortfolioReader(
             string[]? previousHeaders = null;
             int? previousDepositNameColumn = null;
             int? previousAdjustmentNameColumn = null;
-            string sheetName = Normalize(reader.Name);
-            bool expectCoverPeriodDates = false;
-            bool isEquitySection = sheetName is
-                "سهام" or
-                "پرتفویسهام" or
-                "سهاموحقتقدم" or
-                "سهاموحقتقدمسهام" or
-                "صندوق" or
-                "صندوقها" or
-                "واحدهایصندوق" or
-                "اوراقمشارکت";
+            string sheetName = Normalize(reader.Name).Trim("0123456789۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩".ToCharArray());
+            availableSheets.Add(reader.Name);
 
+            if (IsIncomeDetailSheet(reader.Name))
+            {
+                continue;
+            }
+
+            if (IsIncomeSummarySheet(sheetName))
+            {
+                incomeResults.Add(ReadIncomeSummarySheet(reader));
+                continue;
+            }
+            // Income reports are not portfolio holdings.
+            if (sheetName.StartsWith(
+                "درآمدسرمایهگذاریدرسهام",
+                StringComparison.Ordinal))
+            {
+                continue;
+            }
+            bool expectCoverPeriodDates = false;
+            bool isFundUnitSheet =
+                sheetName.Contains("صندوق", StringComparison.Ordinal) &&
+                !sheetName.Contains("درآمد", StringComparison.Ordinal) &&
+                !sheetName.Contains("سود", StringComparison.Ordinal);
+            bool isEquitySection = isFundUnitSheet ||
+                sheetName is
+                    "سهام" or
+                    "پرتفویسهام" or
+                    "سهاموحقتقدم" or
+                    "سهاموحقتقدمسهام" or
+                    "اوراقمشارکت";
+            var incomePeriodHeaders = new List<string>();
+            bool portfolioContext = false;
             var positions = new List<FundPortfolioRow>();
 
             while (reader.Read())
             {
+                if (columns is null && positions.Count == 0)
+                {
+                    string rowText = string.Concat(
+                        Enumerable.Range(0, reader.FieldCount)
+                            .Select(i => NormalizeIncomeText(
+                                IncomeCellText(reader, i) ?? string.Empty)));
+
+                    if (rowText.Contains(
+                            "صورتوضعیتپرتفوی", StringComparison.Ordinal) ||
+                        rowText.Contains(
+                            "صورتوضعیتپورتفوی", StringComparison.Ordinal))
+                    {
+                        portfolioContext = true;
+                        incomePeriodHeaders.Clear();
+                    }
+                    else if (rowText.Contains(
+                                 "صورتوضعیتدرامد", StringComparison.Ordinal) ||
+                             rowText.Contains(
+                                 "درامدحاصلازسرمایهگذاریها", StringComparison.Ordinal))
+                    {
+                        if (portfolioContext)
+                        {
+                            incomePeriodHeaders.Clear();
+                        }
+
+                        portfolioContext = false;
+                    }
+
+                    if (!portfolioContext &&
+                        DetectIncomeBasis(rowText).HasValue)
+                    {
+                        incomePeriodHeaders.Add(rowText);
+                    }
+
+                    if (IsIncomeSummaryRow(reader))
+                    {
+                        Console.WriteLine(
+                            $"Fund: Income summary detected by headers. Sheet={reader.Name}");
+
+                        incomeResults.Add(
+                            ReadIncomeSummarySheet(
+                                reader,
+                                currentRowAlreadyRead: true,
+                                precedingPeriodHeaders: incomePeriodHeaders));
+
+                        break;
+                    }
+                }
+
                 if (columns is null)
                 {
                     var cells = Enumerable
@@ -190,7 +286,8 @@ public sealed partial class FundPortfolioReader(
 
                     string headerText = string.Concat(
                         cells.Select(x => x.Text));
-                    if (sheetName == "جلد" && headerText.Length > 0)
+                    if ((sheetName is "جلد" or "روکش" or "صفحهنخست" or "سربرگ") && 
+                        headerText.Length > 0)
                     {
                         if (expectCoverPeriodDates)
                         {
@@ -218,7 +315,20 @@ public sealed partial class FundPortfolioReader(
                             expectCoverPeriodDates = true;
                         }
                     }
-                    
+
+                    bool isPortfolioPeriodSheet = sheetName is
+    "جلد" or
+    "روکش" or
+    "رویه" or
+    "صفحهنخست" or
+    "صفحهاول" or
+    "سربرگ" or
+    "سهام" or
+    "سپرده" or
+    "سپردهها" or
+    "سپردهبانکی" or
+    "سپردههایبانکی";
+
                     Match dateMatch = Regex.Match(
                         headerText,
                         @"منتهیبه(?<date>\d{4}/\d{2}/\d{2})",
@@ -230,14 +340,31 @@ public sealed partial class FundPortfolioReader(
                         string detectedDate =
                             dateMatch.Groups["date"].Value;
 
-                        if (reportPeriodEndDate is not null &&
-                            reportPeriodEndDate != detectedDate)
+                        if (isPortfolioPeriodSheet)
                         {
-                            throw new InvalidDataException(
-                                "Portfolio period mismatch.");
-                        }
+                            if (reportPeriodEndDate is not null &&
+                                reportPeriodEndDate != detectedDate)
+                            {
+                                throw new InvalidDataException(
+                                    $"Portfolio period mismatch. " +
+                                    $"Sheet={reader.Name}, " +
+                                    $"Row={reader.Depth + 1}, " +
+                                    $"ExpectedPeriod={reportPeriodEndDate}, " +
+                                    $"DetectedPeriod={detectedDate}");
+                            }
 
-                        reportPeriodEndDate = detectedDate;
+                            reportPeriodEndDate = detectedDate;
+                        }
+                        else if (sheetName == "تعدیلقیمت" &&
+                            detectedDate !=
+                                (reportPeriodEndDate ?? coverPeriodEndDate))
+                        {
+                            Console.WriteLine(
+                                $"Fund: Skipping unverified valuation adjustments. " +
+                                $"Sheet={reader.Name}, Period={detectedDate}");
+
+                            break;
+                        }
                     }
 
                     var headers = new string[reader.FieldCount];
@@ -318,11 +445,23 @@ public sealed partial class FundPortfolioReader(
 
                         continue;
                     }
-                    if (!isEquitySection)
+                    
+                    if (isFundUnitSheet &&
+                        headers.Length > 2 &&
+                        headers[0].Length == 0 &&
+                        headers[2] == "تعداد")
                     {
-                        previousHeaders = null;
-                        continue;
+                        headers[0] = "صندوق";
                     }
+                    if (sheetName == "سهام" &&
+                        headers.Length > 2 &&
+                        headers[0].Length == 0 &&
+                        headers[1].Length == 0 &&
+                        headers[2] == "تعداد")
+                    {
+                        headers[0] = "نامشرکت";
+                    }
+                    
                     var mapping = MatchPortfolioHeaders(headers);
 
                     if (mapping is null &&
@@ -350,11 +489,16 @@ public sealed partial class FundPortfolioReader(
 
                     if (mapping.HasValue)
                     {
+                        portfolioContext = true;
+                        incomePeriodHeaders.Clear();
+
                         columns = mapping.Value.Columns;
                         capitalColumn = mapping.Value.CapitalColumn;
-                        section = sheetName == "واحدهایصندوق"
+
+                        section = isFundUnitSheet
                             ? "FundUnit"
                             : mapping.Value.Section;
+
                         bondColumns = mapping.Value.BondColumns;
                     }
 
@@ -368,13 +512,22 @@ public sealed partial class FundPortfolioReader(
                     CultureInfo.InvariantCulture)?.Trim()
                     ?? string.Empty;
                 string normalizedName = Normalize(name);
-
+                // Ignore placeholder company names in Excel templates.
                 if (normalizedName.StartsWith(
-                        "دربازهفوق",
-                        StringComparison.Ordinal) &&
-                    normalizedName.Contains(
-                        "نداشتهاست",
-                        StringComparison.Ordinal))
+                        "شرکت", StringComparison.Ordinal) &&
+                    normalizedName.Length > "شرکت".Length &&
+                    normalizedName["شرکت".Length..]
+                        .All(c => c is '.' or '…' or '-' or '_'))
+                {
+                    continue;
+                }
+                // Ignore page carry-forward rows.
+                if ((normalizedName.StartsWith("دربازهفوق", StringComparison.Ordinal) &&
+                    normalizedName.Contains("نداشتهاست", StringComparison.Ordinal)) ||
+                    normalizedName is "نقلازصفحهقبل" or
+                                      "نقلبهصفحهبعد" or
+                                      "جمعنقلازصفحهقبل" or
+                                      "جمعنقلبهصفحهبعد")
                 {
                     continue;
                 }
@@ -478,9 +631,45 @@ public sealed partial class FundPortfolioReader(
                        ? null
                        : ReadNumber(reader.GetValue(bondColumns[5]))));
             }
+            Console.WriteLine(
+                $"Fund: Sheet={reader.Name}, " +
+                $"NormalizedSheet={sheetName}, " +
+                $"PendingPositions={positions.Count}, " +
+                $"TotalPositions={allPositions.Count}, " +
+                $"HeaderMatched={columns is not null}");
+            if ((sheetName == "سهام" || isFundUnitSheet) &&
+                positions.Count > 0)
+            {
+                allPositions.AddRange(positions);
 
+                tableCount++;
+
+                reportedTotalQuantity = null;
+
+                positions.Clear();
+            }
         } while (reader.NextResult());
+
         reportPeriodEndDate ??= coverPeriodEndDate;
+        if (reportPeriodEndDate is null &&
+            incomeResults.Count > 0)
+        {
+            string? incomePeriod =
+                incomeResults[0].PeriodEndDate;
+
+            if (!string.IsNullOrWhiteSpace(incomePeriod) &&
+                incomeResults.All(x =>
+                    (x.Status is "Success" or "TotalMismatch") &&
+                    x.PeriodEndDate == incomePeriod))
+            {
+                reportPeriodEndDate = incomePeriod;
+            }
+        }
+        var income = CompleteIncomeResult(
+            incomeResults,
+            availableSheets,
+            reportPeriodEndDate);
+        
         Console.WriteLine(
             $"Fund: ReadExcel summary: " +
             $"Period={reportPeriodEndDate ?? "NULL"}, " +
@@ -497,7 +686,8 @@ public sealed partial class FundPortfolioReader(
                 allPositions,
                 reportedTotalQuantity,
                 allBankDeposits,
-                allValuationAdjustments);
+                allValuationAdjustments,
+                income);
         }
         throw new InvalidDataException(
             "Fund portfolio table was not found or is incomplete.");
@@ -509,6 +699,36 @@ public sealed partial class FundPortfolioReader(
         string Section,
         int[]? BondColumns)? MatchPortfolioHeaders(string[] headers)
     {
+        // Portfolio layout with merged buy/sell headers.
+        if (headers.Length >= 14 &&
+            (headers[0] is "شرکت" or "نامشرکت") &&
+            headers[1] == "تعداد" &&
+            headers[2] == "بهایتمامشده" &&
+            headers[3] == "خالصارزشفروش" &&
+            headers[4] == "خریدطیدوره" &&
+            headers[5].Length == 0 &&
+            headers[6].Length == 0 &&
+            headers[7] == "فروشطیدوره" &&
+            headers[8].Length == 0 &&
+            headers[9] == "تعداد" &&
+            headers[10] == "قیمتبازارهرسهم" &&
+            headers[11] == "بهایتمامشده" &&
+            headers[12] == "خالصارزشفروش" &&
+            headers[13] == "درصدبهکلداراییها" &&
+            headers.Skip(14).All(string.IsNullOrEmpty))
+        {
+            return (
+                new[]
+                {
+            0, 1, 2, 3,
+            5, 6,
+            7, 8,
+            9, 10, 11, 12, 13
+                },
+                4,
+                "Equity",
+                null);
+        }
         string[] expectedHeaders =
         [
             "نامشرکت",
@@ -545,6 +765,18 @@ public sealed partial class FundPortfolioReader(
                 }))
             .Where(x => x.Text.Length > 0)
             .ToList();
+
+        // Ignore auxiliary columns after the portfolio table.
+        int lastPortfolioColumn = cells.FindIndex(x =>
+            x.Text == "درصدبهکلداراییها");
+
+        if (lastPortfolioColumn >= 0)
+        {
+            cells.RemoveRange(
+                lastPortfolioColumn + 1,
+                cells.Count - lastPortfolioColumn - 1);
+        }
+
         int[]? bondColumns = null;
 
         if (cells.Count == 19 &&
@@ -708,9 +940,13 @@ public sealed partial class FundPortfolioReader(
 
         while (reader.Read())
         {
-            string name = Convert.ToString(
-                reader.GetValue(columns[0]),
-                CultureInfo.InvariantCulture)?.Trim() ?? string.Empty;
+            string name = (
+                Convert.ToString(
+                    reader.GetValue(columns[0]),
+                    CultureInfo.InvariantCulture) +
+                    (columns[0] + 1 < columns[1]
+                 ? Convert.ToString(reader.GetValue(columns[0] + 1), CultureInfo.InvariantCulture)
+                 : string.Empty)).Trim();
 
             if (Normalize(name) is "جمع" or "جمعکل")
             {
@@ -852,7 +1088,8 @@ internal sealed record FundPortfolioReport(
     IReadOnlyList<FundPortfolioRow> Positions,
     decimal? ReportedTotalQuantity,    
     IReadOnlyList<FundBankDepositRow>? BankDeposits = null,
-    IReadOnlyList<FundValuationAdjustmentRow>? ValuationAdjustments = null);
+    IReadOnlyList<FundValuationAdjustmentRow>? ValuationAdjustments = null,
+    FundIncomeReadResult? Income = null);
 internal sealed record FundPortfolioRow(
     string CompanyName,
     decimal? BeginningQuantity,

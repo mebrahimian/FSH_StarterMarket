@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { TrendingUp, TrendingDown } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { PortfolioNetwork } from "@/components/market-intelligence/portfolio-network";
 
@@ -6,11 +7,13 @@ import {
     useRef,
     useState,
     type PointerEvent as ReactPointerEvent,
+    Fragment
 } from "react";
 import {
     PortfolioAuditStatus,
     PortfolioSourceType,
     getPortfolioOwnershipNetwork,
+    PortfolioAssetType,
 } from "@/api/market-intelligence";
 
 import type {
@@ -185,34 +188,96 @@ export function PortfolioReportDialog({
         PortfolioAuditStatus.Audited;
 
     const listedPositions = report.positions
-        .filter((position) => position.isListed)
-        .sort(
-            (a, b) =>
-                (b.endingMarketValue ?? 0) -
-                (a.endingMarketValue ?? 0),
-        );
-
-    const unlistedPositions = report.positions
-        .filter((position) => !position.isListed)
-        .sort(
-            (a, b) =>
-                (b.endingCost ?? 0) -
-                (a.endingCost ?? 0),
-        );
-    const totalPositions = listedPositions.length + unlistedPositions.length;
-    const listedDisplayMarketValue = report.positions
     .filter((position) => position.isListed)
-    .reduce(
-        (total, position) =>
-            total + (getDisplayMarketValue(position) ?? 0),
-        0,
+    .sort(
+        (a, b) =>
+            (getDisplayMarketValue(b) ?? 0) -
+            (getDisplayMarketValue(a) ?? 0),
     );
 
-    const totalReportedPortfolioValue =
-    listedDisplayMarketValue +
-    (report.unlistedReportedValue ?? 0);
+    const unlistedPositions = report.positions
+    .filter((position) => !position.isListed)
+    .sort(
+        (a, b) =>
+            (getDisplayMarketValue(b) ?? 0) -
+            (getDisplayMarketValue(a) ?? 0),
+    );
+    const unlistedGroups = [
+    {
+        title: "سهام غیربورسی",
+        positions: unlistedPositions.filter(
+            (p) => p.assetType === null,
+        ),
+    },
+    {
+        title: "واحدهای صندوق‌های سرمایه‌گذاری",
+        positions: unlistedPositions.filter(
+            (p) => p.assetType === PortfolioAssetType.FundUnit,
+        ),
+    },
+    {
+        title: "اوراق بدهی",
+        positions: unlistedPositions.filter(
+            (p) => p.assetType === PortfolioAssetType.Bond,
+        ),
+    },
+    {
+        title: "سپرده‌های بانکی",
+        positions: unlistedPositions.filter(
+            (p) => p.assetType === PortfolioAssetType.BankDeposit,
+        ),
+    },
+    {
+        title: "دارایی‌های کالایی",
+        positions: unlistedPositions.filter(
+            (p) => p.assetType === PortfolioAssetType.Commodity,
+        ),
+    },
+    {
+        title: "مشتقات",
+        positions: unlistedPositions.filter(
+            (p) => p.assetType === PortfolioAssetType.Derivative,
+        ),
+    },
+    {
+        title: "سایر دارایی‌ها",
+        positions: unlistedPositions.filter(
+            (p) =>
+                p.assetType === PortfolioAssetType.Unknown ||
+                p.assetType === PortfolioAssetType.Other,
+        ),
+    },
+].filter((group) => group.positions.length > 0);
+    const totalPositions = listedPositions.length + unlistedPositions.length;
 
-    const financialTarget =
+    const getReportedPositionValue = (
+    position: PortfolioPosition,
+): number | null => {
+    if (report.sourceType === PortfolioSourceType.FundPortfolio) {
+        return position.endingNetSaleValue ??
+            position.endingMarketValue ??
+            position.endingCost;
+    }
+
+    return position.isListed
+        ? position.endingMarketValue
+        : position.endingCost;
+};
+
+const listedDisplayMarketValue = listedPositions.reduce(
+    (total, position) =>
+        total + (getReportedPositionValue(position) ?? 0),
+    0,
+);
+
+const unlistedDisplayMarketValue = unlistedPositions.reduce(
+    (total, position) =>
+        total + (getReportedPositionValue(position) ?? 0),
+    0,
+);
+
+const totalReportedPortfolioValue = listedDisplayMarketValue + unlistedDisplayMarketValue;
+const financialTarget =
         isFinancial
             ? (
                 isAudited
@@ -563,7 +628,7 @@ export function PortfolioReportDialog({
                         label={tMarket(
                             "portfolioViewer.summary.unlistedReportedValue",
                         )}
-                        value={report.unlistedReportedValue}
+                        value={unlistedDisplayMarketValue}
                         locale={numberLocale}
                     />
                     <SummaryCard
@@ -600,10 +665,19 @@ export function PortfolioReportDialog({
                 {report.isLatestPortfolio && (
                     <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                         <SummaryCard
-                            label={tMarket("portfolioViewer.summary.currentPortfolioValue", )}
-                            value={report.currentPortfolioValue}
-                            locale={numberLocale}
-                        />
+    label={tMarket("portfolioViewer.summary.currentPortfolioValue")}
+    value={report.currentPortfolioValue}
+    locale={numberLocale}
+    changePercent={
+        report.currentPortfolioValue != null &&
+        totalReportedPortfolioValue > 0
+            ? (
+                report.currentPortfolioValue /
+                totalReportedPortfolioValue - 1
+              ) * 100
+            : null
+    }
+/>
 
                         <SummaryCard
                             label={tMarket("portfolioViewer.summary.registeredCapital", )}
@@ -721,16 +795,22 @@ export function PortfolioReportDialog({
                                         بهای تمام‌شده
                                     </th>
 
-                                    <th className="px-3 py-2">
-                                        ارزش بازار
+                                    <th className="px-3 py-2">                                    
+                                       {report.isLatestPortfolio                                       
+                                          ? "ارزش روز"                                          
+                                          : "ارزش پایان دوره"}                                          
                                     </th>
 
                                     <th className="px-3 py-2">
                                         بهای هر سهم
                                     </th>
 
-                                    <th className="px-3 py-2">
-                                        قیمت بازار
+                                    <th className="px-3 py-2">                                    
+                                        قیمت گزارش                                      
+                                    </th>
+                                    
+                                    <th className="px-3 py-2">                                    
+                                        قیمت روز                                      
                                     </th>
                                 </tr>
                             </thead>
@@ -772,42 +852,44 @@ export function PortfolioReportDialog({
                                     </>
                                 )}
 
-                                {unlistedPositions.length >
-                                    0 && (
-                                        <>
-                                        <PortfolioGroupHeader
-                                            title={tMarket(
-                                                "portfolioViewer.groups.unlistedInvestments",
-                                            )}
-                                            countLabel={tMarket(
-                                                "portfolioViewer.groups.countItems",
-                                                {
-                                                    count:
-                                                        unlistedPositions.length.toLocaleString(
-                                                            numberLocale,
-                                                        ),
-                                                },
-                                            )}
-                                            isListed={false}
-                                        />
+                                {(report.sourceType === PortfolioSourceType.FundPortfolio                                
+                                   ? unlistedGroups                                   
+                                   : [                                   
+                                       {                                   
+                                         title: tMarket("portfolioViewer.groups.unlistedInvestments",),                                   
+                                         positions: unlistedPositions,                                   
+                                       },                                       
+                                     ].filter((group) => group.positions.length > 0)                                     
+                                     ).map((group) => (                                     
+                                        <Fragment key={group.title}>                                        
+                                        <PortfolioGroupHeader                                        
+                                           title={group.title}                                           
+                                           countLabel={tMarket( 
+                                           "portfolioViewer.groups.countItems",
+                {
+                    count: group.positions.length.toLocaleString(
+                        numberLocale,
+                    ),
+                },
+            )}
+            isListed={false}
+        />
 
-                                            {unlistedPositions.map(
-                                                (position) => (
-                                                    <PortfolioRow
-                                                        key={position.id}
-                                                        position={position}
-                                                        locale={numberLocale}
-                                                        listedLabel={tMarket(
-                                                            "portfolioViewer.types.listed",
-                                                        )}
-                                                        unlistedLabel={tMarket(
-                                                            "portfolioViewer.types.unlisted",
-                                                        )}
-                                                    />
-                                                ),
-                                            )}
-                                        </>
-                                    )}
+        {group.positions.map((position) => (
+            <PortfolioRow
+                key={position.id}
+                position={position}
+                locale={numberLocale}
+                listedLabel={tMarket(
+                    "portfolioViewer.types.listed",
+                )}
+                unlistedLabel={tMarket(
+                    "portfolioViewer.types.unlisted",
+                )}
+            />
+        ))}
+    </Fragment>
+))}
                             </tbody>
                         </table>
                     </div>
@@ -821,10 +903,12 @@ function SummaryCard({
     label,
     value,
     locale,
+    changePercent,
 }: {
     label: string;
     value: number | null;
     locale: string;
+    changePercent?: number | null;
 }) {
     return (
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background)] px-4 py-3">
@@ -838,9 +922,38 @@ function SummaryCard({
             >
                 {formatNumber(value, locale)}
             </div>
+
+            {changePercent != null && (
+                <div
+                    className={`mt-1 text-xs font-semibold ${
+                        changePercent > 0
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : changePercent < 0
+                                ? "text-red-600 dark:text-red-400"
+                                : "text-[var(--color-muted-foreground)]"
+                    }`}
+                >
+                    <span className="me-1 inline-flex align-middle">
+                       {changePercent > 0 ? (
+                         <TrendingUp className="size-4" />
+                           ) : changePercent < 0 ? (
+                         <TrendingDown className="size-4" />
+                           ) : (
+                         "—"
+                       )}
+                  </span>  
+                    <span dir="ltr">
+                        {changePercent.toLocaleString(locale, {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                            signDisplay: "exceptZero",
+                        })}%
+                    </span>
+                    {" نسبت به گزارش"}
+                </div>
+            )}
         </div>
     );
-
 }
 
 function PortfolioGroupHeader({
@@ -855,7 +968,7 @@ function PortfolioGroupHeader({
     return (
         <tr>
             <td
-                colSpan={8}
+                colSpan={9}
                 className={
                     isListed
                         ? "border-y border-emerald-500/20 bg-emerald-500/10 px-3 py-2.5 text-start font-semibold text-emerald-700 dark:text-emerald-300"
@@ -883,6 +996,22 @@ function PortfolioRow({
     listedLabel: string;
     unlistedLabel: string;
 }) {
+
+    const assetTypeLabels: Record<number, string> = {
+    [PortfolioAssetType.Unknown]: "نامشخص",
+    [PortfolioAssetType.FundUnit]: "واحد‌صندوق",
+    [PortfolioAssetType.Bond]: "اوراق‌بدهی",
+    [PortfolioAssetType.BankDeposit]: "سپرده‌بانکی",
+    [PortfolioAssetType.Commodity]: "کالایی",
+    [PortfolioAssetType.Derivative]: "مشتقات",
+    [PortfolioAssetType.Other]: "سایر‌دارایی‌ها",
+};
+
+const assetTypeLabel = position.assetType != null
+    ? assetTypeLabels[position.assetType] ?? "سایر دارایی‌ها"
+    : position.isListed
+        ? listedLabel
+        : unlistedLabel;
     const displayName =
         position.symbol ??
         position.companyName ??
@@ -897,22 +1026,24 @@ function PortfolioRow({
             }
         >
             <td className="px-3 py-2 text-right">
-                <div className="font-medium">
-                    {displayName}
-                </div>
+    <div
+        className="w-[210px] truncate whitespace-nowrap"
+        title={position.companyName ?? position.rawCompanyName}
+    >
+        <span className="font-medium">
+            {displayName}{" "}
+        </span>
 
-                {position.symbol &&
-                    position.companyName && (
-                        <div className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
-                            {position.companyName}
-                        </div>
-                    )}
-            </td>
+        {position.symbol && position.companyName && (
+            <span className="ms-1 text-xs text-[var(--color-muted-foreground)]">
+                {position.companyName}
+            </span>
+        )}
+    </div>
+</td>
 
-            <td className="px-3 py-2">
-                {position.isListed
-                    ? listedLabel
-                    : unlistedLabel}
+            <td className="px-0 py-2">            
+               {assetTypeLabel}            
             </td>
 
             <NumberCell
@@ -944,6 +1075,11 @@ function PortfolioRow({
                 value={position.endingMarketPrice}
                 locale={locale}
             />
+
+            <NumberCell
+                value={position.currentPrice}
+                locale={locale}
+            />
         </tr>
     );
 }
@@ -957,7 +1093,7 @@ function NumberCell({
     return (
         <td
             dir="ltr"
-            className="px-3 py-2 tabular-nums"
+            className="px-0 py-2 tabular-nums"
         >
             {formatNumber(value, locale)}
         </td>
@@ -978,30 +1114,11 @@ function formatTradeDate(
 
     return `${value.slice(0, 4)}/${value.slice(4, 6)}/${value.slice(6, 8)}`;
 }
-function getDisplayMarketValue(position: {
-    isListed: boolean;
-    endingMarketValue?: number | null;
-    endingQuantity?: number | null;
-    endingCost?: number | null;
-    currentPrice?: number | null;
-}): number | null {
-    const reported = position.endingMarketValue ?? null;
-
-    if (!position.isListed || (reported !== null && reported > 0)) {
-        return reported;
-    }
-
-    const quantity = position.endingQuantity ?? 0;
-
-    if (quantity <= 0) {
-        return reported;
-    }
-
-    const price = position.currentPrice;
-
-    if (price != null && price > 0) {
-        return quantity * price / 1_000_000;
-    }
-
-    return position.endingCost ?? reported;
+function getDisplayMarketValue(
+    position: PortfolioPosition,
+): number | null {
+    return position.currentValue ??
+        position.endingNetSaleValue ??
+        position.endingMarketValue ??
+        position.endingCost;
 }

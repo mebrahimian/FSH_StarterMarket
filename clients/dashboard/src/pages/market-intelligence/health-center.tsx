@@ -534,8 +534,14 @@ const handleRunCompanySalesRebuild = () => {
         selectedBackfillCompany.companyId,
     );
 };
-const canRebuildHoldingHistory =
+const canRebuildPortfolioValuation =
     selectedBackfillCompany?.monthlyReportingType === 2;
+
+const isSelectedFund =
+    selectedBackfillCompany?.isFund === true;
+
+const canRebuildHoldingHistory =
+    canRebuildPortfolioValuation || isSelectedFund;
 
 const handleRunPortfolioValuationBackfill = () => {
     if (

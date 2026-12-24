@@ -1,4 +1,4 @@
-﻿namespace FSH.Modules.MarketIntelligence.Domain.Insights;
+﻿namespace FSH.Modules.MarketIntelligence.Domain.Enums;
 
 public enum InsightDirection 
 {

@@ -1,5 +1,7 @@
 import { useAuth } from "@/auth/use-auth";
 import { useEffect, useRef, useState } from "react";
+import { CompanyLookup } from "@/components/market-intelligence/company-lookup";
+import type { ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { LockKeyhole } from "lucide-react";
 import {
@@ -19,7 +21,13 @@ import { PortfolioReportDialog } from
 const PAGE_SIZE = 20;
 const REFRESH_INTERVAL_MS = 60_000;
 
-export default function PortfolioValuationSnapshotsPage() {
+type PortfolioValuationSnapshotsPageProps = {
+    mode?: "portfolio" | "fund";
+};
+
+export default function PortfolioValuationSnapshotsPage({
+    mode = "portfolio",
+}: PortfolioValuationSnapshotsPageProps) {
     const { t: tMarket, i18n } =
         useTranslation("marketIntelligence");
     const { user } = useAuth();
@@ -30,9 +38,11 @@ export default function PortfolioValuationSnapshotsPage() {
 
     const locale = isPersian ? "fa-IR" : "en-US";
     const direction = isPersian ? "rtl" : "ltr";
-
-    const [searchInput, setSearchInput] = useState("");
+    
     const [search, setSearch] = useState("");
+
+    const [selectedCompany, setSelectedCompany] =
+    useState<ComponentProps<typeof CompanyLookup>["value"]>(null);
 
     const [pageNumber, setPageNumber] = useState(1);
     const [sortBy, setSortBy] = useState("DISCOUNT");
@@ -145,6 +155,7 @@ useEffect(() => {
     setError(null);
 
     getPortfolioValuationSnapshots({
+        mode,
         search,
         pageNumber,
         pageSize: PAGE_SIZE,
@@ -174,7 +185,7 @@ useEffect(() => {
     return () => {
         active = false;
     };
-}, [search, pageNumber, sortBy, sortDir, refreshVersion]);
+}, [mode, search, pageNumber, sortBy, sortDir, refreshVersion]);
 
 const totalCount = data?.totalCount ?? 0;
     const totalPages = Math.max(
@@ -277,7 +288,9 @@ const totalCount = data?.totalCount ?? 0;
                     </h1>
 
                     <p className="mt-2 text-muted-foreground">
-                        {tMarket("portfolioValuation.description")}
+                        {tMarket(mode === "fund"                        
+                           ? "portfolioValuation.fundDescription"                           
+                           : "portfolioValuation.description")}
                     </p>
                 </div>
 
@@ -298,42 +311,28 @@ const totalCount = data?.totalCount ?? 0;
             <div className="rounded-lg border bg-card p-4">
                 <form
                     className="flex flex-wrap items-end gap-3"
-                    onSubmit={event => {
-                        event.preventDefault();
-                        setPageNumber(1);
-                        setSearch(searchInput.trim());
-                    }}
-                >
-                    <div className="min-w-56 flex-1">
-                        <label className="mb-2 block text-sm">
-                            {tMarket("portfolioValuation.searchLabel")}
-                        </label>
-
-                        <input
-                            className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-                            placeholder={tMarket(
-                                "portfolioValuation.searchPlaceholder",
-                            )}
-                            value={searchInput}
-                            onChange={event =>
-                                setSearchInput(event.target.value)
-                            }
-                        />
-                    </div>
-
-                    <button
-                        type="submit"
-                        className="rounded-md bg-primary px-5 py-2 text-sm text-primary-foreground"
-                    >
-                        {tMarket("portfolioValuation.searchButton")}
-                    </button>
-
-                    <div>
-                        <label className="mb-2 block text-sm">
-                            {tMarket("portfolioValuation.sortLabel")}
-                        </label>
-
-                        <select
+                    
+                >                    
+                <div className="min-w-56 flex-1">                
+                   <label className="mb-2 block text-sm">                   
+                      {tMarket("portfolioValuation.searchLabel")}                      
+                   </label>                   
+                   <CompanyLookup                   
+                       mode={mode}                       
+                       value={selectedCompany}                       
+                       onChange={(company) => {                       
+                                                setSelectedCompany(company);                                                
+                                                setPageNumber(1);                                                
+                                                setSearch(company?.symbol ?? "");                                                
+                                              }                                              
+                                }                                
+                       placeholder={tMarket("portfolioValuation.searchPlaceholder")}/>                       
+                </div>
+                <div>
+                   <label className="mb-2 block text-sm">
+                      {tMarket("portfolioValuation.sortLabel")}
+                   </label>
+                   <select
                             className="rounded-md border bg-background px-3 py-2 text-sm"
                             value={sortBy}
                             onChange={event => {
@@ -356,15 +355,14 @@ const totalCount = data?.totalCount ?? 0;
                             <option value="CURRENTSHAREPRICE">
                                 {tMarket("portfolioValuation.sortOptions.sharePrice")}
                             </option>
-                        </select>
-                    </div>
+                   </select>
+                </div>
 
-                    <div>
-                        <label className="mb-2 block text-sm">
-                            {tMarket("portfolioValuation.sortDirection")}
-                        </label>
-
-                        <select
+                <div>
+                   <label className="mb-2 block text-sm">
+                       {tMarket("portfolioValuation.sortDirection")}
+                   </label>
+                   <select
                             className="rounded-md border bg-background px-3 py-2 text-sm"
                             value={sortDir}
                             onChange={event => {
@@ -380,11 +378,10 @@ const totalCount = data?.totalCount ?? 0;
                             <option value="asc">
                                 {tMarket("portfolioValuation.ascending")}
                             </option>
-                        </select>
-                    </div>
+                   </select>
+                </div>
                 </form>
             </div>
-
             {error && (
                 <div
                     role="alert"
@@ -413,9 +410,11 @@ const totalCount = data?.totalCount ?? 0;
             <div className="overflow-hidden rounded-lg border bg-card">
                 <div className="flex items-center justify-between border-b p-4">
                     <h2 className="font-semibold">
-                        {tMarket("portfolioValuation.resultsTitle")}
+                        {tMarket(                        
+                           mode === "fund"                           
+                              ? "portfolioValuation.fundResultsTitle"                              
+                              : "portfolioValuation.resultsTitle")}
                     </h2>
-
                     <span className="text-sm text-muted-foreground">
                         {tMarket("portfolioValuation.totalCount")}
                         {": "}

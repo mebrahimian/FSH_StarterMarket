@@ -65,7 +65,8 @@ public sealed record PortfolioPositionDto(
     public decimal? CurrentPrice { get; init; }
 
     public decimal? CurrentValue { get; init; }
-
+    public decimal? EndingNetSaleValue { get; init; }
+    public byte? AssetType { get; init; }
     public string? CurrentPriceTradeDate { get; init; }
 
     public bool UsesCurrentMarketPrice { get; init; }

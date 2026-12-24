@@ -1,5 +1,15 @@
 import {
   Activity,
+  ArrowLeftRight,
+  BarChart3,
+  BellRing,
+  Calculator,
+  Donut,
+  Layers,
+  LineChart,
+  PieChart,
+  Radar,
+  Target,
   CreditCard,
   FolderOpen,
   FolderTree,
@@ -44,6 +54,9 @@ export type NavSpec = {
    * the user can reach any one of them. Combined with `perm` via AND.
    */
   anyPerm?: readonly string[];
+  requiresPremium?: boolean;
+  comingSoon?: boolean;
+
 };
 
 export type NavSection = {
@@ -54,6 +67,7 @@ export type NavSection = {
         className?: string;
     }>;
     items: NavSpec[];
+    plannedItems?: NavSpec[];
 };
 
 // Top-level items live OUTSIDE any section. Overview opens the app;
@@ -212,6 +226,105 @@ export const sections: NavSection[] =
         },
     ],
   },  
+  {
+    id: "fund-intelligence",
+    caption: "Fund Intelligence",
+    captionKey: "sections.fundIntelligence",
+    icon: Layers,
+    items: [
+        {
+            to: "/fund-intelligence/valuations",
+            label: "Fund Portfolio Valuations",
+            labelKey: "items.fundPortfolioValuations",
+            icon: Calculator,
+            perm: "Permissions.MarketIntelligence.Disclosures.View",
+            requiresPremium: true,
+        },
+    ],
+    plannedItems: [
+        {
+            to: "/fund-intelligence/asset-composition",
+            label: "Asset Composition",
+            labelKey: "items.fundAssetComposition",
+            icon: PieChart,
+            perm: "Permissions.MarketIntelligence.Disclosures.View",
+            requiresPremium: true,
+            comingSoon: true,
+        },
+        {
+            to: "/fund-intelligence/ownership-network",
+            label: "Stock Ownership Network",
+            labelKey: "items.fundOwnershipNetwork",
+            icon: Network,
+            perm: "Permissions.MarketIntelligence.Disclosures.View",
+            requiresPremium: true,
+            comingSoon: true,
+        },
+        {
+            to: "/fund-intelligence/holding-changes",
+            label: "Stock Entry and Exit",
+            labelKey: "items.fundHoldingChanges",
+            icon: ArrowLeftRight,
+            perm: "Permissions.MarketIntelligence.Disclosures.View",
+            requiresPremium: true,
+            comingSoon: true,
+        },
+        {
+            to: "/fund-intelligence/income-performance",
+            label: "Historical Income Performance",
+            labelKey: "items.fundIncomePerformance",
+            icon: LineChart,
+            perm: "Permissions.MarketIntelligence.Disclosures.View",
+            requiresPremium: true,
+            comingSoon: true,
+        },
+        {
+            to: "/fund-intelligence/income-composition",
+            label: "Income Composition",
+            labelKey: "items.fundIncomeComposition",
+            icon: Donut,
+            perm: "Permissions.MarketIntelligence.Disclosures.View",
+            requiresPremium: true,
+            comingSoon: true,
+        },
+        {
+            to: "/fund-intelligence/allocation-efficiency",
+            label: "Asset Allocation Efficiency",
+            labelKey: "items.fundAllocationEfficiency",
+            icon: Target,
+            perm: "Permissions.MarketIntelligence.Disclosures.View",
+            requiresPremium: true,
+            comingSoon: true,
+        },
+        {
+            to: "/fund-intelligence/performance-comparison",
+            label: "Fund Performance Comparison",
+            labelKey: "items.fundPerformanceComparison",
+            icon: BarChart3,
+            perm: "Permissions.MarketIntelligence.Disclosures.View",
+            requiresPremium: true,
+            comingSoon: true,
+        },
+        {
+            to: "/fund-intelligence/performance-radar",
+            label: "Fund Performance Radar",
+            labelKey: "items.fundPerformanceRadar",
+            icon: Radar,
+            perm: "Permissions.MarketIntelligence.Disclosures.View",
+            requiresPremium: true,
+            comingSoon: true,
+        },
+        {
+            to: "/fund-intelligence/smart-alerts",
+            label: "Smart Fund Alerts",
+            labelKey: "items.fundSmartAlerts",
+            icon: BellRing,
+            perm: "Permissions.MarketIntelligence.Disclosures.View",
+            requiresPremium: true,
+            comingSoon: true,
+        },
+    ],
+  },
   {
     id: "ownership-intelligence",
     caption: "Ownership Intelligence",
@@ -384,7 +497,11 @@ function isNavItemVisible(item: NavSpec, permissions: readonly string[]): boolea
 /** Drop items the user can't access, then drop any section left empty. */
 export function visibleSections(permissions: readonly string[]): NavSection[] {
   return sections
-    .map((s) => ({ ...s, items: s.items.filter((i) => isNavItemVisible(i, permissions)) }))
+    .map((s) => ({
+      ...s,
+      items: s.items.filter((i) => isNavItemVisible(i, permissions)),
+      plannedItems: (s.plannedItems ?? []).filter((i) => isNavItemVisible(i, permissions)),
+    }))
     .filter((s) => s.items.length > 0);
 }
 

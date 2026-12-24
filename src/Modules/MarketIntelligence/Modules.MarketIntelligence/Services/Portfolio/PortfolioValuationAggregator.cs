@@ -1,5 +1,6 @@
 ﻿using FSH.Modules.MarketIntelligence.Domain;
 using FSH.Modules.MarketIntelligence.Services.MarketData;
+using FSH.Modules.MarketIntelligence.Domain.Enums;
 
 namespace FSH.Modules.MarketIntelligence.Services.Portfolio;
 
@@ -26,7 +27,8 @@ public static class PortfolioValuationAggregator
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(companyId);
         ArgumentNullException.ThrowIfNull(positions);
         ArgumentNullException.ThrowIfNull(prices);
-
+        bool isFund = positions.Any(p =>
+           p.SourceType == PortfolioSourceType.FundPortfolio);
         decimal listedValue = 0m;
         decimal unlistedValue = 0m;
 
@@ -54,21 +56,20 @@ public static class PortfolioValuationAggregator
 
             var valuation =
                 PortfolioPositionValuationCalculator.Calculate(
-                    position.IsListed,
-                    position.EndingQuantity,
-                    position.EndingMarketValue,
-                    position.EndingCost,
+                    position,
                     marketPrice);
-
             if (position.IsListed)
             {
-                listedCount++;
-
                 listedValue += valuation.CurrentValue ?? 0m;
 
-                if (valuation.UsesCurrentMarketPrice)
+                if (!isFund || position.EndingQuantity is > 0m)
                 {
-                    pricedCount++;
+                    listedCount++;
+
+                    if (valuation.UsesCurrentMarketPrice)
+                    {
+                        pricedCount++;
+                    }
                 }
             }
             else
@@ -113,4 +114,5 @@ public static class PortfolioValuationAggregator
             listedCount,
             pricedCount);
     }
+    
 }

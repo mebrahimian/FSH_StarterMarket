@@ -1,4 +1,6 @@
 ﻿using FSH.Framework.Core.Domain;
+using FSH.Modules.MarketIntelligence.Domain.Enums;
+
 
 namespace FSH.Modules.MarketIntelligence.Domain.Insights;
 

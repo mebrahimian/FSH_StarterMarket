@@ -10,11 +10,12 @@ public sealed class PortfolioValuationReportCalculatorService(
     DailyPriceMarketPriceProvider priceProvider)
 {
     public async Task<PortfolioValuationAggregate> CalculateAsync(
-        int companyId,
-        string periodEndDate,
-        Guid disclosureId,
-        DateOnly valuationAsOfDate,
-        CancellationToken cancellationToken = default)
+    int companyId,
+    string periodEndDate,
+    Guid disclosureId,
+    DateOnly valuationAsOfDate,
+    bool useCurrentCapital,
+    CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(companyId);
         ArgumentException.ThrowIfNullOrWhiteSpace(periodEndDate);
@@ -26,14 +27,17 @@ public sealed class PortfolioValuationReportCalculatorService(
                 nameof(disclosureId));
         }
 
-        // Only monthly portfolio positions.
+        // Monthly company and fund portfolio positions.
         var positions = await dbContext.InvestmentPortfolioPositions
             .AsNoTracking()
             .Where(p =>
                 p.ParentCompanyId == companyId &&
                 p.PeriodEndDate == periodEndDate &&
                 p.DisclosureId == disclosureId &&
-                p.SourceType == PortfolioSourceType.MonthlyActivity)
+                (
+                    p.SourceType == PortfolioSourceType.MonthlyActivity ||
+                    p.SourceType == PortfolioSourceType.FundPortfolio
+                ))
             .ToListAsync(cancellationToken);
 
         if (positions.Count == 0)
@@ -42,17 +46,63 @@ public sealed class PortfolioValuationReportCalculatorService(
                 $"No monthly portfolio positions found for {companyId}, {periodEndDate}.");
         }
 
-        // Registered capital from the same disclosure.
-        decimal? registeredCapital =
-            await dbContext.InvestmentPortfolioReportMetadata
-                .AsNoTracking()
-                .Where(m =>
-                    m.DisclosureId == disclosureId &&
-                    m.SourceType == PortfolioSourceType.MonthlyActivity &&
-                    m.RegisteredCapital.HasValue)
-                .Select(m => m.RegisteredCapital)
-                .FirstOrDefaultAsync(cancellationToken);
+        // Registered capital.
+        decimal? registeredCapital;
 
+        if (useCurrentCapital &&
+            valuationAsOfDate == DateOnly.FromDateTime(DateTime.Today))
+        {
+            // Current capital for both companies and funds.
+            registeredCapital = await dbContext.Database
+                .SqlQuery<decimal?>($"""
+            SELECT RegisteredCapitalMillionRial AS [Value]
+            FROM marketintelligence.CompanyProfileView
+            WHERE CompanyId = {companyId}
+            """)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+        else if (positions.Any(p =>
+            p.SourceType == PortfolioSourceType.FundPortfolio))
+        {
+            // Historical fund capital.
+            DateTime cutoff = valuationAsOfDate
+                .AddDays(1)
+                .ToDateTime(TimeOnly.MinValue);
+
+            registeredCapital = await dbContext.Database
+                .SqlQuery<decimal?>($"""
+            SELECT TOP (1) m.RegisteredCapital AS [Value]
+            FROM marketintelligence.InvestmentPortfolioReportMetadata m
+            INNER JOIN marketintelligence.Disclosures d
+                ON d.Id = m.DisclosureId
+            WHERE d.CompanyId = {companyId}
+                AND m.SourceType = 2
+                AND m.SheetCode = 0
+                AND m.MetaTableId = 0
+                AND m.MetaTableCode = 0
+                AND m.RegisteredCapital > 0
+                AND m.PeriodEndToDate IS NOT NULL
+                AND d.PublishDateTime < {cutoff}
+            ORDER BY
+                m.PeriodEndToDate DESC,
+                d.PublishDateTime DESC,
+                m.TracingNo DESC
+            """)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+        else
+        {
+            // Historical investment company capital.
+            registeredCapital =
+                await dbContext.InvestmentPortfolioReportMetadata
+                    .AsNoTracking()
+                    .Where(m =>
+                        m.DisclosureId == disclosureId &&
+                        m.SourceType == PortfolioSourceType.MonthlyActivity &&
+                        m.RegisteredCapital.HasValue)
+                    .Select(m => m.RegisteredCapital)
+                    .FirstOrDefaultAsync(cancellationToken);
+        }
         // Listed holdings plus the parent investment company.
         int[] companyIds = positions
             .Where(p =>

@@ -990,12 +990,12 @@ public sealed class InvestmentPortfolioProcessor(
         var unresolvedPosition = previousPortfolio
             .Concat(currentPortfolio)
             .FirstOrDefault(x =>
-                x.AssetType == null &&
-                !x.ChildCompanyId.HasValue &&
-                x.EndingQuantity.HasValue &&
-                x.EndingQuantity.Value != 0m &&
-                !PortfolioChildCompanyResolver
-                    .IsExcludedPortfolioName(x.RawCompanyName));
+               x.SourceType != PortfolioSourceType.FundPortfolio &&
+               x.AssetType == null &&
+               !x.ChildCompanyId.HasValue &&
+               x.EndingQuantity.HasValue &&
+               x.EndingQuantity.Value != 0m &&
+               !PortfolioChildCompanyResolver.IsExcludedPortfolioName(x.RawCompanyName));
 
         if (unresolvedPosition is not null)
         {
@@ -1145,7 +1145,24 @@ public sealed class InvestmentPortfolioProcessor(
                     continue;
                 }
 
+                if (position.SourceType == PortfolioSourceType.FundPortfolio &&
+                    !position.ChildCompanyId.HasValue)
+                {
+                    if (position.EndingQuantity != 0m &&
+                        logger.IsEnabled(LogLevel.Warning))
+                    {
+                        logger.LogWarning(
+                            "Unresolved fund position skipped in holding history. " +
+                            "ParentSymbol={ParentSymbol}, " +
+                            "RawCompanyName={RawCompanyName}, " +
+                            "PeriodEndDate={PeriodEndDate}",
+                            normalizedParentSymbol,
+                            position.RawCompanyName,
+                            position.PeriodEndDate);
+                    }
 
+                    continue;
+                }
                 if (!position.EndingQuantity.HasValue)
                 {
                     throw new InvalidOperationException(

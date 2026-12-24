@@ -122,6 +122,30 @@ public sealed class PortfolioOwnershipMonthlyRebuildService(
 
         if (history.Count == 0)
         {
+            bool isFund = await dbContext.InvestmentPortfolioPositions
+                .AnyAsync(x =>
+                    x.ParentCompanyId == parentCompanyId &&
+                    x.SourceType == PortfolioSourceType.FundPortfolio,
+                    cancellationToken);
+
+            if (isFund)
+            {
+                bool hasStockPositions =
+                    await dbContext.InvestmentPortfolioPositions
+                       .AnyAsync(x =>
+                         x.ParentCompanyId == parentCompanyId &&
+                         x.SourceType == PortfolioSourceType.FundPortfolio &&
+                         x.AssetType == null &&
+                         x.ChildCompanyId.HasValue &&
+                         x.EndingQuantity.HasValue &&
+                         x.EndingQuantity.Value != 0m,
+                         cancellationToken);
+                if (!hasStockPositions)
+                {
+                    return 0;
+                }
+            }
+
             throw new InvalidOperationException(
                 $"Holding history is missing. " +
                 $"CompanyId={parentCompanyId}");
@@ -386,6 +410,7 @@ public sealed class PortfolioOwnershipMonthlyRebuildService(
         }
 
         List<PortfolioOwnershipMonthlySnapshot> snapshots = [];
+        bool latestMonthHasNoComparableAssets = false;
 
         HashSet<int> previouslyHeld = [];
 
@@ -436,7 +461,11 @@ public sealed class PortfolioOwnershipMonthlyRebuildService(
                 .Union(lastObservedMonth?.Quantities.Keys
                     ?? Enumerable.Empty<int>())
                 .ToArray();
-
+            if (current.MonthIndex == latestMonthIndex)
+            {
+                latestMonthHasNoComparableAssets =
+                    comparisonAssetIds.Length == 0;
+            }
             foreach (int assetId in comparisonAssetIds)
             {
                 var currentData =
@@ -472,11 +501,33 @@ public sealed class PortfolioOwnershipMonthlyRebuildService(
             lastObservedMonth = current;
         }
 
-        if (snapshots.Count == 0)
+        if (snapshots.Count == 0 &&
+            !latestMonthHasNoComparableAssets)
         {
+            string reportDetails = string.Join(", ",
+                monthlyReports.Select(x => x.PeriodEndDate));
+
+            string historyDetails = string.Join(", ",
+                history.GroupBy(x => x.ChangeDate)
+                    .OrderBy(x => x.Key)
+                    .Select(g =>
+                        $"{g.Key}: Total={g.Count()}, " +
+                        $"Positive={g.Count(x => x.CurrentQuantity > 0m)}, " +
+                        $"Zero={g.Count(x => x.CurrentQuantity == 0m)}"));
+
+            string balanceDetails = string.Join(", ",
+                balances.Select(x =>
+                    $"{x.Report.PeriodEndDate}: {x.Quantities.Count}"));
+
             throw new InvalidOperationException(
                 $"No ownership snapshots generated. " +
-                $"CompanyId={parentCompanyId}");
+                $"CompanyId={parentCompanyId}, " +
+                $"ParentSymbol={parentSymbol}, " +
+                $"LatestMonth={latestMonth}, " +
+                $"Reports=[{reportDetails}], " +
+                $"History=[{historyDetails}], " +
+                $"Balances=[{balanceDetails}], " +
+                $"HistoryIndex={historyIndex}/{orderedHistory.Count}");
         }
 
         // Replace only ownership snapshots for this company.

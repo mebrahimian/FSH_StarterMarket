@@ -1,13 +1,15 @@
 ﻿using FSH.Modules.MarketIntelligence.Contracts.v1.PortfolioOwnership;
 using FSH.Modules.MarketIntelligence.Data;
 using FSH.Modules.MarketIntelligence.Domain;
+using FSH.Modules.MarketIntelligence.Services.Portfolio;
 using Mediator;
 using Microsoft.EntityFrameworkCore;
 
 namespace FSH.Modules.MarketIntelligence.Features.v1.PortfolioOwnership;
 
 public sealed class GetPortfolioOwnershipNetworkQueryHandler(
-    MarketIntelligenceDbContext dbContext)
+    MarketIntelligenceDbContext dbContext,
+    InstrumentTypes instrumentTypes)
     : IQueryHandler<
         GetPortfolioOwnershipNetworkQuery,
         PortfolioOwnershipNetworkDto?>
@@ -36,22 +38,29 @@ public sealed class GetPortfolioOwnershipNetworkQueryHandler(
 
         bool isEligible = await dbContext.Database
             .SqlQuery<int>($"""
-                SELECT CompanyId AS [Value]
-                FROM marketintelligence.CompanyProfileView
-                WHERE CompanyId = {query.CompanyId}
+                    SELECT CompanyId AS [Value]
+            
+                    FROM marketintelligence.CompanyProfileView
+                    WHERE CompanyId = {query.CompanyId}
                     AND
                     (
-                        (
-                            {isFundMode} = 1
-                            AND YVal = N'305'
-                        )
-                        OR
-                        (
-                            {isFundMode} = 0
-                            AND YVal <> N'305'
-                            AND MonthlyReportingType = 2
-                        )
-                    )
+                      (
+                      {isFundMode} = 1
+                      AND CHARINDEX(
+                      N',' + CONVERT(NVARCHAR(20), YVal) + N',',
+                      {instrumentTypes.FundYValsLookup}
+                      ) > 0
+                      )
+                      OR
+                      (
+                      {isFundMode} = 0
+                      AND CHARINDEX(
+                      N',' + CONVERT(NVARCHAR(20), YVal) + N',',
+                      {instrumentTypes.FundYValsLookup}
+                      ) = 0
+                      AND MonthlyReportingType = 2
+                   )
+                )
                 """)
             .AnyAsync(cancellationToken);
 
@@ -107,7 +116,7 @@ public sealed class GetPortfolioOwnershipNetworkQueryHandler(
             select new
             {
                 snapshot.HoldingAssetId,
-
+                snapshot.DisclosureId,
                 asset.ListedCompanyId,
                 asset.UnlistedCompanyId,
                 asset.Symbol,
@@ -126,6 +135,150 @@ public sealed class GetPortfolioOwnershipNetworkQueryHandler(
                 snapshot.MovementType
             })
             .ToListAsync(cancellationToken);
+
+        // Resolve current listing status independently of the asset identity.
+        var listedHoldingAssetIds = await PortfolioHoldingListingResolver
+            .GetListedHoldingAssetIdsAsync(dbContext, cancellationToken);
+
+        var childCompanyIds = rows
+            .SelectMany(x => new[]
+            {
+                x.ListedCompanyId,
+                x.UnlistedCompanyId
+            })
+            .Where(x => x.HasValue)
+            .Select(x => x!.Value)
+            .Distinct()
+            .ToArray();
+
+        var disclosureIds = rows
+            .Select(x => x.DisclosureId)
+            .Distinct()
+            .ToArray();
+
+        // Read the exact report used by each snapshot, for both company IDs.
+        // Do not filter by the listing classification in the Codal report.
+        var positions = await dbContext
+            .InvestmentPortfolioPositions
+            .AsNoTracking()
+            .Where(p =>
+                p.ParentCompanyId == query.CompanyId &&
+                disclosureIds.Contains(p.DisclosureId) &&
+                p.ChildCompanyId.HasValue &&
+                childCompanyIds.Contains(p.ChildCompanyId.Value) &&
+                p.AssetType == null &&
+                p.EndingQuantity > 0)
+            .Select(p => new
+            {
+                p.DisclosureId,
+                p.ChildCompanyId,
+                p.EndingMarketValue,
+                p.EndingCost
+            })
+            .ToListAsync(cancellationToken);
+
+        var positionsLookup = positions.ToLookup(
+            p => (p.DisclosureId, p.ChildCompanyId));
+
+        var valuations = rows.ToDictionary(
+            x => x.HoldingAssetId,
+            x =>
+            {
+                var assetPositions = new[]
+                    {
+                        x.ListedCompanyId,
+                        x.UnlistedCompanyId
+                    }
+                    .Where(id => id.HasValue)
+                    .Distinct()
+                    .SelectMany(id =>
+                        positionsLookup[(x.DisclosureId, id)])
+                    .ToArray();
+
+                decimal reportedMarketSum = 0m;
+                decimal costSum = 0m;
+                decimal fallbackSum = 0m;
+                bool usesReportedMarket = false;
+                bool usesCost = false;
+
+                foreach (var position in assetPositions)
+                {
+                    decimal? market = position.EndingMarketValue;
+                    decimal? cost = position.EndingCost;
+
+                    if (market is > 0m)
+                    {
+                        reportedMarketSum += market.Value;
+                        fallbackSum += market.Value;
+                        usesReportedMarket = true;
+                    }
+                    else if (cost is > 0m)
+                    {
+                        fallbackSum += cost.Value;
+                        usesCost = true;
+                    }
+
+                    if (cost is > 0m)
+                    {
+                        costSum += cost.Value;
+                    }
+                }
+
+                // Codal amounts are in million Rial; network amounts are in Rial.
+                decimal? reportedMarketValue = reportedMarketSum > 0m
+                    ? reportedMarketSum * 1_000_000m
+                    : null;
+
+                decimal? costValue = costSum > 0m
+                    ? costSum * 1_000_000m
+                    : null;
+
+                decimal? effectiveValue = null;
+                string valuationBasis = "unknown";
+
+                if (x.CurrentMarketValue is > 0m)
+                {
+                    // The snapshot values the entire aggregated holding.
+                    // Do not add reported values or cost on top of it.
+                    effectiveValue = x.CurrentMarketValue;
+                    valuationBasis = "market";
+                }
+                else if (usesReportedMarket || usesCost)
+                {
+                    effectiveValue = fallbackSum * 1_000_000m;
+
+                    if (usesReportedMarket && usesCost)
+                    {
+                        valuationBasis = "mixed";
+                    }
+                    else if (usesReportedMarket)
+                    {
+                        valuationBasis = "reportedMarket";
+                    }
+                    else if (usesCost)
+                    {
+                        valuationBasis = "cost";
+                    }
+                    else
+                    {
+                        valuationBasis = "unknown";
+                    }
+                }
+
+                return new
+                {
+                    IsListed = listedHoldingAssetIds.Contains(x.HoldingAssetId),
+                    ReportedMarketValue = reportedMarketValue,
+                    CostValue = costValue,
+                    EffectiveValue = effectiveValue,
+                    ValuationBasis = valuationBasis
+                };
+            });
+
+        decimal? totalEffectiveValue =
+            valuations.Values.Any(v => v.EffectiveValue.HasValue)
+                ? valuations.Values.Sum(v => v.EffectiveValue)
+                : null;
 
         // Load company industry classifications.
 
@@ -195,6 +348,15 @@ public sealed class GetPortfolioOwnershipNetworkQueryHandler(
                         / totalMarketValue.Value
                         * 100m;
                 }
+
+                var valuation = valuations[x.HoldingAssetId];
+
+                decimal? effectiveWeightPercent =
+                    totalEffectiveValue is > 0m &&
+                    valuation.EffectiveValue.HasValue
+                        ? valuation.EffectiveValue.Value
+                            / totalEffectiveValue.Value * 100m
+                        : null;
 
                 // Resolve company industry.
 
@@ -287,9 +449,15 @@ public sealed class GetPortfolioOwnershipNetworkQueryHandler(
                     AnnualChangePercent:
                         x.AnnualAdjustedChangePercent,
 
-                    MovementType: (int)x.MovementType);
+                    MovementType: (int)x.MovementType,
+                    ReportedMarketValue: valuation.ReportedMarketValue,
+                    CostValue: valuation.CostValue,
+                    EffectiveValue: valuation.EffectiveValue,
+                    EffectiveWeightPercent: effectiveWeightPercent,
+                    ValuationBasis: valuation.ValuationBasis,
+                    IsListed: valuation.IsListed);
             })
-            .OrderByDescending(x => x.MarketValue)
+            .OrderByDescending(x => x.EffectiveValue)
             .ThenBy(x => x.CompanyName)
             .ToList();
 
@@ -305,6 +473,7 @@ public sealed class GetPortfolioOwnershipNetworkQueryHandler(
             TotalHoldingCount: holdings.Count,
             ValuedHoldingCount: valuedHoldingCount,
 
-            Holdings: holdings);
+            Holdings: holdings,
+            TotalEffectiveValue: totalEffectiveValue);
     }
 }

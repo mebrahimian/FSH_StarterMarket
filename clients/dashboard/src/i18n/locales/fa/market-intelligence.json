@@ -63,6 +63,7 @@
     "analyticsMaintenance": {
       "title": "نگهداری تحلیل‌ها",
       "description": "محاسبه و ایجاد تحلیل‌های فروش ماهانه‌ای که Snapshot آنها هنوز ساخته نشده است.",
+      "fundDescription": "مقایسه ارزش روز پرتفوی صندوق‌های سرمایه‌گذاری با قیمت بازار واحدها",
       "rebuildMissing": "بازسازی تحلیل‌های مفقود",
       "companyRebuilt": "بازسازی کامل عملکرد فروش",
       "rebuildCompany": "بازسازی کامل عملکرد فروش",
@@ -196,6 +197,7 @@
       "sharePrice": "قیمت بازار"
     },
     "resultsTitle": "شرکت‌های سرمایه‌گذاری",
+    "fundResultsTitle": "صندوق‌های سرمایه‌گذاری",
     "totalCount": "تعداد",
     "columns": {
       "symbol": "نماد",

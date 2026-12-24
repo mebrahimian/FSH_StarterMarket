@@ -1569,13 +1569,32 @@ public sealed class CodalCollectorService : ICodalCollectorService
                 continue;
             }
 
-            
+
 
             var (let, rt, ct, ft) =
-                ParseUrlParameters(
-                    letter.Url, letter.Title);
+                ParseUrlParameters(letter.Url, letter.Title);
 
-            if (rt is null)
+            string normalizedTitle = string.Concat(
+                (letter.Title ?? string.Empty).Where(c =>
+                    !char.IsWhiteSpace(c) && c != '\u200C'))
+                .Replace('ي', 'ی');
+
+            bool isFundPortfolio =
+                !insightOnly &&
+                rt is null &&
+                ct is null &&
+                let is null &&
+                letter.HasAttachment &&
+                !letter.HasHtml &&
+                !letter.HasExcel &&
+                (normalizedTitle.Contains(
+                    "صورتوضعیتپرتفوی",
+                    StringComparison.Ordinal) ||
+                 normalizedTitle.Contains(
+                    "صورتوضعیتپورتفوی",
+                    StringComparison.Ordinal));
+
+            if (rt is null && !isFundPortfolio)
             {
                 continue;
             }

@@ -193,18 +193,21 @@ public sealed class PortfolioValuationIncrementalService(
                                 p.ParentCompanyId == companyId &&
                                 p.PeriodEndDate == period.PeriodEndDate &&
                                 p.DisclosureId == firstRevision.DisclosureId &&
-                                p.SourceType == PortfolioSourceType.MonthlyActivity,
+                                (
+                                   p.SourceType == PortfolioSourceType.MonthlyActivity ||
+                                   p.SourceType == PortfolioSourceType.FundPortfolio
+                                ),
                                 cancellationToken);
-
                     if (hasInitialPositions)
                     {
                         publicationValuation =
-                            await calculatorService.CalculateAsync(
-                                companyId,
-                                period.PeriodEndDate,
-                                firstRevision.DisclosureId,
-                                publicationPriceDate,
-                                cancellationToken);
+                           await calculatorService.CalculateAsync(
+                               companyId,
+                               period.PeriodEndDate,
+                               firstRevision.DisclosureId,
+                               publicationPriceDate,
+                               useCurrentCapital: false,
+                               cancellationToken: cancellationToken);
                     }
                 }
                 var valuation =
@@ -213,7 +216,8 @@ public sealed class PortfolioValuationIncrementalService(
                         period.PeriodEndDate,
                         report.DisclosureId,
                         valuationDate,
-                        cancellationToken);
+                        useCurrentCapital: !nextPublicationAt.HasValue,
+                        cancellationToken: cancellationToken);
 
                 await snapshotService.UpsertAsync(
                     companyId: companyId,

@@ -9,5 +9,6 @@ public sealed record GetPortfolioValuationSnapshotsQuery(
     int PageNumber = 1,
     int PageSize = 20,
     string? SortBy = null,
-    string? SortDir = null)
+    string? SortDir = null,
+    string Mode = "portfolio")
     : IQuery<PagedResponse<PortfolioValuationItemDto>>;

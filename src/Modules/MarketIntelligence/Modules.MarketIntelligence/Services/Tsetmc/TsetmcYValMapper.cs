@@ -1,14 +1,19 @@
-﻿using FSH.Modules.MarketIntelligence.Domain.Enums;
-using System;
-using System.Collections.Generic;
-using System.Text;
+﻿using FSH.Modules.MarketIntelligence.Domain;
+using FSH.Modules.MarketIntelligence.Domain.Enums;
 
 namespace FSH.Modules.MarketIntelligence.Services.Tsetmc;
 
-public static class TsetmcYValMapper
+public sealed class TsetmcYValMapper(
+    InstrumentTypes instrumentTypes)
 {
-    public static TsetmcAssetCategory GetCategory(string? yVal) =>
-        yVal switch
+    public TsetmcAssetCategory GetCategory(string? yVal)
+    {
+        if (instrumentTypes.IsFund(yVal)) // صندوقهای سرمایه گذاری
+        {
+            return TsetmcAssetCategory.Fund;
+        }
+
+        return yVal switch
         {
             // سهام
             "300" or "303" or "309" or "313"
@@ -23,10 +28,6 @@ public static class TsetmcYValMapper
             "321" or "322" or "323" or
             "600" or "601" or "602"
                 => TsetmcAssetCategory.Option,
-
-            // صندوق
-            "305" or "315"
-                => TsetmcAssetCategory.Fund,
 
             // اوراق / صکوک
             "70" or
@@ -50,4 +51,5 @@ public static class TsetmcYValMapper
 
             _ => TsetmcAssetCategory.Unknown
         };
+    }
 }

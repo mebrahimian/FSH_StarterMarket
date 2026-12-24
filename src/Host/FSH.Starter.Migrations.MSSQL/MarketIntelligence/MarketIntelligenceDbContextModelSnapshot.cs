@@ -818,6 +818,71 @@ namespace FSH.Starter.Migrations.MSSQL.MarketIntelligence
                     b.ToTable("ExternalSourceSettings", "marketintelligence");
                 });
 
+            modelBuilder.Entity("FSH.Modules.MarketIntelligence.Domain.FundMonthlyIncome", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("DisclosureId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("IncomeAmount")
+                        .HasPrecision(28, 6)
+                        .HasColumnType("decimal(28,6)");
+
+                    b.Property<int?>("IncomeBasis")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("IncomeWeightPercent")
+                        .HasPrecision(18, 10)
+                        .HasColumnType("decimal(18,10)");
+
+                    b.Property<string>("NoteReference")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("ParsedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PeriodEndDate")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<DateTime?>("PublishDateTime")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RawDescription")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
+
+                    b.Property<int>("RowSequence")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("TotalAssetsWeightPercent")
+                        .HasPrecision(18, 10)
+                        .HasColumnType("decimal(18,10)");
+
+                    b.Property<long>("TracingNo")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DisclosureId");
+
+                    b.HasIndex("TracingNo");
+
+                    b.HasIndex("CompanyId", "PeriodEndDate", "IncomeBasis", "RowSequence")
+                        .IsUnique();
+
+                    b.ToTable("FundMonthlyIncomes", "marketintelligence");
+                });
+
             modelBuilder.Entity("FSH.Modules.MarketIntelligence.Domain.Industry", b =>
                 {
                     b.Property<string>("IndustryId")

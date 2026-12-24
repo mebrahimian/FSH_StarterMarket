@@ -30,7 +30,9 @@ public sealed class PortfolioValuationEligibilityService(
             .InvestmentPortfolioPositions
             .AsNoTracking()
             .Where(p =>
-                p.SourceType == PortfolioSourceType.MonthlyActivity)
+               p.SourceType == PortfolioSourceType.MonthlyActivity ||
+               p.SourceType == PortfolioSourceType.FundPortfolio                   
+               )
             .GroupBy(p => p.ParentCompanyId)
             .Select(g => new
             {

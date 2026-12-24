@@ -1,4 +1,6 @@
-﻿using FSH.Modules.MarketIntelligence.Services.MarketData;
+﻿using FSH.Modules.MarketIntelligence.Domain;
+using FSH.Modules.MarketIntelligence.Domain.Enums;
+using FSH.Modules.MarketIntelligence.Services.MarketData;
 
 namespace FSH.Modules.MarketIntelligence.Services.Portfolio;
 
@@ -10,58 +12,65 @@ public readonly record struct PortfolioPositionValuationResult(
 
 public static class PortfolioPositionValuationCalculator
 {
-    // Legacy overload - preserve existing callers
     public static PortfolioPositionValuationResult Calculate(
-        bool isLatestPortfolio,
-        bool isListed,
-        decimal? endingQuantity,
-        decimal? endingMarketValue,
-        decimal? endingCost,
+        InvestmentPortfolioPosition position,
         MarketPriceSnapshot? marketPrice)
     {
-        if (!isLatestPortfolio)
-        {
-            return default;
-        }
+        ArgumentNullException.ThrowIfNull(position);
 
-        return Calculate(
-            isListed,
-            endingQuantity,
-            endingMarketValue,
-            endingCost,
-            marketPrice);
-    }
-
-    // Shared calculation for historical and current valuation
-    public static PortfolioPositionValuationResult Calculate(
-        bool isListed,
-        decimal? endingQuantity,
-        decimal? endingMarketValue,
-        decimal? endingCost,
-        MarketPriceSnapshot? marketPrice)
-    {
-        if (!isListed)
-        {
-            return new(
-                null,
-                endingCost,
-                null,
-                false);
-        }
+        bool isFund =
+            position.SourceType == PortfolioSourceType.FundPortfolio;
 
         decimal? price =
             marketPrice?.LastPrice ??
             marketPrice?.ClosingPrice;
 
+        if (isFund)
+        {
+            if (price is not > 0m)
+            {
+                price = marketPrice?.ClosingPrice;
+            }
+
+            if (position.IsListed &&
+                position.EndingQuantity is > 0m &&
+                price is > 0m)
+            {
+                return new(
+                    price,
+                    position.EndingQuantity.Value *
+                        price.Value / 1_000_000m,
+                    marketPrice?.TradeDate,
+                    true);
+            }
+
+            return new(
+                null,
+                position.EndingNetSaleValue ??
+                    position.EndingMarketValue ??
+                    position.EndingCost,
+                null,
+                false);
+        }
+
+        if (!position.IsListed)
+        {
+            return new(
+                null,
+                position.EndingCost,
+                null,
+                false);
+        }
+
         bool hasMarketPrice =
             price.HasValue &&
-            endingQuantity.HasValue;
+            position.EndingQuantity.HasValue;
 
         decimal? value =
             hasMarketPrice
-                ? endingQuantity!.Value *
-                  price!.Value / 1_000_000m
-                : endingMarketValue;
+                ? position.EndingQuantity!.Value *
+                    price!.Value / 1_000_000m
+                : position.EndingMarketValue;
 
         return new(
             price,

@@ -165,7 +165,36 @@ public sealed class PortfolioChildCompanyResolver(
                 .Where(x => x.FSortName == fSortName)
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
+        // Resolve explicit stock symbols in trailing parentheses.
+        if (reportedIsListed &&
+            masterMatches.Count == 0 &&
+            aliases.Count == 0 &&
+            fSortName.EndsWith(')'))
+        {
+            int openIndex = fSortName.LastIndexOf('(');
 
+            if (openIndex >= 0 &&
+                openIndex < fSortName.Length - 2)
+            {
+                string embeddedSymbol = NormalizeForMatch(
+                    fSortName[(openIndex + 1)..^1]);
+
+                var symbolMatches = await dbContext.CompanyMaster
+                    .Where(x =>
+                        x.IsListed &&
+                        x.FSortSymbol == embeddedSymbol)
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (symbolMatches
+                    .Select(x => x.CompanyId)
+                    .Distinct()
+                    .Count() == 1)
+                {
+                    masterMatches = symbolMatches;
+                }
+            }
+        }
         var masterCompanyIds = masterMatches
             .Select(x => x.CompanyId)
             .Distinct()

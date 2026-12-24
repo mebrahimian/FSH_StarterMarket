@@ -8,6 +8,7 @@ using FSH.Modules.Files.Contracts;
 using FSH.Modules.MarketIntelligence.Contracts.Authorization;
 using FSH.Modules.MarketIntelligence.Contracts.Dtos;
 using FSH.Modules.MarketIntelligence.Data;
+using FSH.Modules.MarketIntelligence.Domain;
 using FSH.Modules.MarketIntelligence.Domain.Enums;
 using FSH.Modules.MarketIntelligence.Features.v1.CodalIncrementalSchedule;
 using FSH.Modules.MarketIntelligence.Features.v1.DataQualityIssues;
@@ -71,7 +72,17 @@ namespace FSH.Modules.MarketIntelligence
         public void ConfigureServices(IHostApplicationBuilder builder)
         {
             ArgumentNullException.ThrowIfNull(builder);
+            var fundYVals = builder.Configuration
+                .GetSection($"{InstrumentTypes.SectionName}:FundYVals")
+                .Get<string[]>();
 
+            if (fundYVals is null || fundYVals.Length == 0)
+            {
+                fundYVals = ["305"];
+            }
+                        
+            builder.Services.AddSingleton(new InstrumentTypes(fundYVals));
+            builder.Services.AddSingleton<TsetmcYValMapper>();
             PermissionConstants.Register(MarketIntelligencePermissions.All);
 
             builder.Services.Configure<CodalOptions>(
@@ -722,36 +733,41 @@ namespace FSH.Modules.MarketIntelligence
                    .Execute);
 
             group.MapGet("/company-profiles", async Task<IResult> (
-                 MarketIntelligenceDbContext dbContext,
-                 CancellationToken cancellationToken) =>
+                MarketIntelligenceDbContext dbContext,
+                InstrumentTypes instrumentTypes,
+                CancellationToken cancellationToken) =>
             {
-               List<CompanyProfileLookupItem> profiles =
-                  await dbContext.Database
-                     .SqlQueryRaw<CompanyProfileLookupItem>(
-                          """
-                          SELECT
-                              CompanyId,
-                              Symbol,
-                              NormalizedSymbol,
-                              CompanyName,
-                              NormalizedName,
-                              InstrumentId,
-                              InsCode,
-                              Isin,
-                              Isic,
-                              YVal,
-                              TradeDate,
-                              FirstDailyPriceDate, 
-                              LastDailyPriceRunAt,
-                              MonthlyPeriodEndDate,
-                              CAST(MonthlyReportingType AS int) AS MonthlyReportingType,
-                              MonthlyReportCountSince1398,
-                              MonthlyPublishDateTime
-                          FROM marketintelligence.CompanyProfileView
-                          """)
-                     .ToListAsync(cancellationToken);
-
-               return Results.Ok(profiles);
+                List<CompanyProfileLookupItem> profiles =
+                    await dbContext.Database
+                        .SqlQuery<CompanyProfileLookupItem>($"""
+                           SELECT CompanyId,
+                                  Symbol,
+                                  NormalizedSymbol,
+                                  CompanyName,
+                                  NormalizedName,
+                                  InstrumentId,
+                                  InsCode,
+                                  Isin,
+                                  Isic,
+                                  YVal,
+                                  CAST(
+                                      CASE WHEN CHARINDEX(N',' + CONVERT(NVARCHAR(20), YVal) + 
+                                                N',', {instrumentTypes.FundYValsLookup}) > 0
+                                           THEN 1
+                                           ELSE 0 
+                                           END
+                                           AS BIT) AS IsFund,
+                                  TradeDate,
+                                  FirstDailyPriceDate,
+                                  LastDailyPriceRunAt,
+                                  MonthlyPeriodEndDate,
+                                  CAST(MonthlyReportingType AS int) AS MonthlyReportingType,
+                                  MonthlyReportCountSince1398,
+                                  MonthlyPublishDateTime
+                           FROM marketintelligence.CompanyProfileView
+                           """)
+                        .ToListAsync(cancellationToken);
+                return Results.Ok(profiles);
             });
             group.MapGet("/subscriptions/companies",
                 async Task<IResult> (
@@ -1518,6 +1534,7 @@ namespace FSH.Modules.MarketIntelligence
             string? Isin,
             string? Isic,
             string? YVal,
+            bool IsFund,
             DateTime? TradeDate,
             DateTime? FirstDailyPriceDate,
             string? LastDailyPriceRunAt,
@@ -1525,8 +1542,6 @@ namespace FSH.Modules.MarketIntelligence
             int? MonthlyReportingType,
             int MonthlyReportCountSince1398,
             DateTime? MonthlyPublishDateTime);
-
-
     }
 
 #pragma warning restore S2094

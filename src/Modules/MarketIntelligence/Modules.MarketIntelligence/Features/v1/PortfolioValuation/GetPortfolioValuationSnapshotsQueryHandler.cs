@@ -2,6 +2,7 @@
 using FSH.Modules.MarketIntelligence.Contracts.Dtos;
 using FSH.Modules.MarketIntelligence.Contracts.v1.PortfolioValuation;
 using FSH.Modules.MarketIntelligence.Data;
+using FSH.Modules.MarketIntelligence.Domain;
 using FSH.Modules.MarketIntelligence.Features.v1.UserSubscriptions;
 using Mediator;
 using Microsoft.EntityFrameworkCore;
@@ -11,7 +12,8 @@ namespace FSH.Modules.MarketIntelligence.Features.v1.PortfolioValuation;
 
 public sealed class GetPortfolioValuationSnapshotsQueryHandler(
     MarketIntelligenceDbContext dbContext,
-    IMediator mediator)
+    IMediator mediator,
+    InstrumentTypes instrumentTypes)
     : IQueryHandler<
         GetPortfolioValuationSnapshotsQuery,
         PagedResponse<PortfolioValuationItemDto>>
@@ -21,7 +23,7 @@ public sealed class GetPortfolioValuationSnapshotsQueryHandler(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
-
+        bool isFund = string.Equals(query.Mode?.Trim(),"fund",StringComparison.OrdinalIgnoreCase);
         int page = Math.Max(1, query.PageNumber);
         int size = query.PageSize is < 1 or > 200
             ? 20
@@ -51,6 +53,22 @@ public sealed class GetPortfolioValuationSnapshotsQueryHandler(
             .Where(x => x.FrozenAt == null)
             .ToListAsync(cancellationToken);
 
+        var fundCompanyIds = (await dbContext.Database
+            .SqlQuery<int>($"""
+                SELECT DISTINCT CompanyId AS [Value]
+            
+                FROM marketintelligence.CompanyProfileView
+                WHERE CHARINDEX(
+                N',' + CONVERT(NVARCHAR(20), YVal) + N',',
+                {instrumentTypes.FundYValsLookup}
+                ) > 0
+                """)
+            .ToListAsync(cancellationToken))
+            .ToHashSet();
+
+        snapshots = snapshots
+            .Where(x => fundCompanyIds.Contains(x.CompanyId) == isFund)
+            .ToList();
         var companyRows = await dbContext.CompanyMaster
             .AsNoTracking()
             .Select(x => new
@@ -78,9 +96,11 @@ public sealed class GetPortfolioValuationSnapshotsQueryHandler(
             .ToHashSet();
 
         bool CanAccessValuation(int companyId) =>
-            allValuations ||
-            fixedCompanyIds.Contains(companyId) ||
-            selectedValuationIds.Contains(companyId);
+            isFund
+               ? selections.PlanKey == "premium"
+               : allValuations || fixedCompanyIds.Contains(companyId) ||
+                 selectedValuationIds.Contains(companyId);
+
         var items = new List<PortfolioValuationItemDto>();
 
         string? search = string.IsNullOrWhiteSpace(query.Search)

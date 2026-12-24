@@ -111,6 +111,18 @@ export type SearchDisclosuresParams = {
   sortBy?: DisclosureSortBy;
     sortDir?: "asc" | "desc";
 };
+
+export const PortfolioAssetType = {
+    Unknown: 0,
+    FundUnit: 1,
+    Bond: 2,
+    BankDeposit: 3,
+    Commodity: 4,
+    Derivative: 5,
+    Other: 6,
+} as const;
+
+
 export type PortfolioPosition = {
     id: string;
     rowSequence: number;
@@ -118,6 +130,7 @@ export type PortfolioPosition = {
     rawCompanyName: string;
     fSortName: string;
     isListed: boolean;
+    assetType: number | null;
     symbol: string | null;
     companyName: string | null;
     capital: number | null;
@@ -132,10 +145,15 @@ export type PortfolioPosition = {
     endingQuantity: number | null;
     endingCost: number | null;
     endingMarketValue: number | null;
+    endingNetSaleValue: number | null;
     endingCostPerShare: number | null;
     endingMarketPrice: number | null;
     increaseDecrease: number | null;
     notes: string | null;
+    currentPrice: number | null;
+    currentValue: number | null;
+    currentPriceTradeDate: string | null;
+    usesCurrentMarketPrice: boolean;
 };
 export const PortfolioSourceType = {
     None: 0,
@@ -346,6 +364,7 @@ export type CompanyProfile = {
     isin: string | null;
     isic: string | null;
     yVal: number | null;
+    isFund: boolean;
     tradeDate: string | null;
     firstDailyPriceDate: string | null;
     lastDailyPriceRunAt: string | null;
@@ -928,6 +947,7 @@ export type PortfolioValuationResponse = {
 };
 
 export type PortfolioValuationParams = {
+    mode?: "portfolio" | "fund";
     search?: string;
     pageNumber?: number;
     pageSize?: number;
@@ -938,6 +958,8 @@ export function getPortfolioValuationSnapshots(
     params: PortfolioValuationParams = {},
 ): Promise<PortfolioValuationResponse> {
     const query = new URLSearchParams();
+
+    query.set("mode", params.mode ?? "portfolio");
 
     if (params.search?.trim()) {
         query.set("search", params.search.trim());

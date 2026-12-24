@@ -527,7 +527,11 @@ export function PortfolioNetwork({
                             <text
                                 textAnchor="middle"
                                 dominantBaseline="central"
-                                fill="#ffffff"
+                                fill="#ffffff"                                
+                                stroke="#1e293b"                                
+                                strokeWidth={2.5}                                
+                                strokeLinejoin="round"                                
+                                paintOrder="stroke fill"
                                 fontSize={
                                     Math.min(14, node.r / 2)
                                 }

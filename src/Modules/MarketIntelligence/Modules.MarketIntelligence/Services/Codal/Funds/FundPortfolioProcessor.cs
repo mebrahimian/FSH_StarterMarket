@@ -1,4 +1,4 @@
-﻿using FSH.Modules.MarketIntelligence.Data;
+using FSH.Modules.MarketIntelligence.Data;
 using FSH.Modules.MarketIntelligence.Domain;
 using FSH.Modules.MarketIntelligence.Domain.Enums;
 using FSH.Modules.MarketIntelligence.Services.Calculations;
@@ -20,7 +20,8 @@ public sealed class FundPortfolioProcessor(
     IPortfolioChildCompanyResolver childCompanyResolver,
     InvestmentPortfolioProcessor portfolioProcessor,
     PortfolioOwnershipMonthlyRebuildService ownershipRebuildService,
-    CalculationChangeService calculationChangeService)
+    CalculationChangeService calculationChangeService,
+    InstrumentTypes instrumentTypes)
     : ICodalDisclosureProcessor
 {
     public bool CanProcess(Disclosure disclosure)
@@ -48,6 +49,68 @@ public sealed class FundPortfolioProcessor(
                title.Contains(
                    "صورتوضعیتپورتفوی",
                    StringComparison.Ordinal);
+    }
+    private static string NormalizeRevisionTitle(string title)
+    {
+        return string.Concat(
+                title.Where(c =>
+                    !char.IsWhiteSpace(c) &&
+                    c != '\u200C' &&
+                    c != '\u200F' &&
+                    c != '(' &&
+                    c != ')'))
+            .Replace('ي', 'ی')
+            .Replace('ك', 'ک')
+            .Replace("اصلاحیه", string.Empty,
+                StringComparison.Ordinal);
+    }
+
+    private async Task<long?> FindPreviousFundVersionAsync(
+        Disclosure disclosure,
+        int companyId,
+        CancellationToken cancellationToken)
+    {
+        if (!disclosure.Title.Contains(
+                "اصلاحیه", StringComparison.Ordinal) ||
+            !disclosure.PublishDateTime.HasValue)
+        {
+            return null;
+        }
+
+        var candidates = await dbContext.Disclosures
+            .AsNoTracking()
+            .Where(x =>
+                x.TracingNo != disclosure.TracingNo &&
+                x.PublishDateTime < disclosure.PublishDateTime &&
+                (
+                    x.CompanyId == companyId ||
+                    (x.CompanyId == null &&
+                     x.Symbol == disclosure.Symbol)
+                ) &&
+                x.Rt == null &&
+                x.Ct == null &&
+                x.Let == null &&
+                x.HasAttachment &&
+                !x.HasHtml &&
+                !x.HasExcel)
+            .ToListAsync(cancellationToken);
+
+        string normalizedTitle =
+            NormalizeRevisionTitle(disclosure.Title);
+
+        string normalizedSymbol =
+            NormalizeForMatch(disclosure.Symbol);
+
+        var matches = candidates
+            .Where(x =>
+                CanProcess(x) &&
+                NormalizeForMatch(x.Symbol) == normalizedSymbol &&
+                NormalizeRevisionTitle(x.Title) == normalizedTitle)
+            .ToArray();
+
+        return matches.Length == 1
+            ? matches[0].TracingNo
+            : null;
     }
     public async Task ProcessAsync(
     Disclosure disclosure,
@@ -77,14 +140,15 @@ public sealed class FundPortfolioProcessor(
             return;
         }
 
-        bool isFund = await dbContext.Database
-            .SqlQuery<int>($"""
-            SELECT CompanyId AS [Value]
-            FROM marketintelligence.CompanyProfileView
-            WHERE CompanyId = {parentCompanyId.Value}
-              AND YVal = N'305'
-            """)
-            .AnyAsync(cancellationToken);
+        string? yVal = await dbContext.Database
+            .SqlQuery<string>($"""
+                SELECT YVal AS [Value]
+                FROM marketintelligence.CompanyProfileView
+                WHERE CompanyId = {parentCompanyId.Value}
+                """)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        bool isFund = instrumentTypes.IsFund(yVal);
 
         if (!isFund)
         {
@@ -92,8 +156,27 @@ public sealed class FundPortfolioProcessor(
         }
 
         var report = await reader.ReadAsync(
-            disclosure.Url,
-            cancellationToken);
+    disclosure.Url,
+    cancellationToken);
+
+        long? previousTracingNo = null;
+
+        if (disclosure.Title.Contains(
+                "اصلاحیه", StringComparison.Ordinal))
+        {
+            previousTracingNo =
+                await FindPreviousFundVersionAsync(
+                    disclosure,
+                    parentCompanyId.Value,
+                    cancellationToken);
+
+            Console.WriteLine(
+                $"Fund revision: " +
+                $"TracingNo={disclosure.TracingNo}, " +
+                $"Existing={disclosure.PreviousVersionTracingNo}, " +
+                $"Detected={previousTracingNo}");
+        }
+                
         var latestExisting = await dbContext.InvestmentPortfolioPositions
             .AsNoTracking()
             .Where(x =>
@@ -111,6 +194,41 @@ public sealed class FundPortfolioProcessor(
         {
             return;
         }
+        var income = report.Income;
+        bool canSaveIncome =
+            income is
+            {
+                Status: "Success" or "TotalMismatch",
+                Rows.Count: > 0} &&
+            income.Rows.All(x =>
+                x.RowSequence > 0 && (x.IncomeBasis is null or 1 or 2) &&
+                !string.IsNullOrWhiteSpace(x.RawDescription) &&
+                x.RawDescription.Length <= 512 &&
+                (x.NoteReference is null || x.NoteReference.Length <= 100) &&
+                Math.Abs(decimal.Round(x.IncomeAmountRial / 1_000_000m, 6, MidpointRounding.AwayFromZero)) < 10_000_000_000_000_000_000_000m &&
+                Math.Abs(decimal.Round(x.IncomeWeightPercent ?? 0m, 10, MidpointRounding.AwayFromZero)) < 100_000_000m &&
+                Math.Abs(decimal.Round(x.TotalAssetsWeightPercent ?? 0m, 10, MidpointRounding.AwayFromZero)) < 100_000_000m) &&
+            income.Rows
+            .Select(x => new { x.IncomeBasis, x.RowSequence })
+            .Distinct()
+            .Count() == income.Rows.Count;
+
+        if (!canSaveIncome && logger.IsEnabled(LogLevel.Warning))
+        {
+            logger.LogWarning(
+                "Fund income not saved. Symbol={Symbol}, TracingNo={TracingNo}, Period={Period}, " +
+                "Status={Status}, Detail={Detail}, Sheets={Sheets}",
+                disclosure.Symbol, disclosure.TracingNo, report.PeriodEndDate,
+                income switch
+                {
+                    null => "MissingResult",
+                    { Status: "Success" or "TotalMismatch" }
+                    when !canSaveIncome => "InvalidStorageRows",
+                    _ => income.Status
+                },
+                income?.Detail, income is null ? string.Empty : string.Join(" | ", income.AvailableSheets));
+        }
+                
         var normalizedPositions = report.Positions
             .Select(position => new
             {
@@ -313,7 +431,12 @@ public sealed class FundPortfolioProcessor(
             {
                 return false;
             }
-
+            if (!disclosure.PreviousVersionTracingNo.HasValue &&
+                 previousTracingNo.HasValue)
+            {
+                disclosure.AssignPreviousVersion(
+                    previousTracingNo.Value);
+            }
             await dbContext.InvestmentPortfolioPositions
                 .Where(x =>
                     x.ParentCompanyId == parentCompanyId.Value &&
@@ -330,6 +453,83 @@ public sealed class FundPortfolioProcessor(
             dbContext.InvestmentPortfolioReportMetadata.Add(metadata);
 
             dbContext.InvestmentPortfolioPositions.AddRange(entities);
+
+            int incomeRowsSaved = 0;
+
+            if (canSaveIncome && income is not null)
+            {
+                var periodIncome = dbContext.FundMonthlyIncomes
+                    .Where(x =>
+                        x.CompanyId == parentCompanyId.Value &&
+                        x.PeriodEndDate == report.PeriodEndDate);
+
+                DateTime? publishDateTime = disclosure.PublishDateTime;
+
+                foreach (var group in income.Rows.GroupBy(x => x.IncomeBasis))
+                {
+                    int? basis = group.Key;
+
+                    var existingIncome = periodIncome
+                        .Where(x => x.IncomeBasis == basis);
+
+                    bool hasNewerIncome = await existingIncome.AnyAsync(x =>
+                        (x.PublishDateTime.HasValue && publishDateTime == null) ||
+                        x.PublishDateTime > publishDateTime ||
+                        (x.PublishDateTime == publishDateTime &&
+                         x.TracingNo > disclosure.TracingNo),
+                        cancellationToken);
+
+                    if (hasNewerIncome)
+                    {
+                        if (logger.IsEnabled(LogLevel.Information))
+                        {
+                            logger.LogInformation(
+                                "Fund income skipped: newer income exists. " +
+                                "Symbol={Symbol}, TracingNo={TracingNo}, " +
+                                "Period={Period}, IncomeBasis={IncomeBasis}",
+                                disclosure.Symbol,
+                                disclosure.TracingNo,
+                                report.PeriodEndDate,
+                                basis);
+                        }
+
+                        continue;
+                    }
+
+                    var incomeEntities = group.Select(row =>
+                        new FundMonthlyIncome(
+                            parentCompanyId.Value,
+                            disclosure.Id,
+                            disclosure.TracingNo,
+                            report.PeriodEndDate,
+                            disclosure.PublishDateTime,
+                            row.RowSequence,
+                            row.RawDescription,
+                            row.NoteReference,
+                            row.IncomeAmountRial / 1_000_000m,
+                            row.IncomeWeightPercent,
+                            row.TotalAssetsWeightPercent,
+                            row.IncomeBasis)).ToList();
+
+                    await existingIncome.ExecuteDeleteAsync(cancellationToken);
+
+                    dbContext.FundMonthlyIncomes.AddRange(incomeEntities);
+
+                    incomeRowsSaved += incomeEntities.Count;
+                }
+
+                // Remove legacy unclassified rows of the same disclosure
+                // only after successful replacement with classified rows.
+                if (income.Rows.All(x => x.IncomeBasis.HasValue) &&
+                    incomeRowsSaved == income.Rows.Count)
+                {
+                    await periodIncome
+                        .Where(x =>
+                            x.IncomeBasis == null &&
+                            x.TracingNo == disclosure.TracingNo)
+                        .ExecuteDeleteAsync(cancellationToken);
+                }
+            }
             foreach (var entry in dbContext.ChangeTracker.Entries())
             {
                 if (entry.State is not (EntityState.Added or EntityState.Modified))
@@ -385,8 +585,80 @@ public sealed class FundPortfolioProcessor(
                 parentCompanyId.Value,
                 "PortfolioValuation",
                 cancellationToken);
+            //////
+            if (!canSaveIncome || income?.Status == "TotalMismatch")
+            {
+                string issueStatus = income switch
+                {
+                    null => "MissingResult",
+                    { Status: "Success" or "TotalMismatch" }
+                    when !canSaveIncome => "InvalidStorageRows",
+                    _ => income.Status
+                };
+
+                string? detail = income?.Detail;
+
+                string sheetNames = income is null
+                    ? string.Empty
+                    : string.Join(" | ", income.AvailableSheets);
+
+                await dbContext.Database.ExecuteSqlInterpolatedAsync(
+                    $"""
+        UPDATE marketintelligence.FundIncomeExtractionIssues
+            WITH (UPDLOCK, HOLDLOCK)
+        SET
+            CompanyId = {parentCompanyId.Value},
+            PeriodEndDate = {report.PeriodEndDate},
+            Status = {issueStatus},
+            Detail = {detail},
+            SheetNames = {sheetNames},
+            LastAttemptAtUtc = SYSUTCDATETIME()
+        WHERE TracingNo = {disclosure.TracingNo};
+
+        IF @@ROWCOUNT = 0
+        BEGIN
+            INSERT INTO marketintelligence.FundIncomeExtractionIssues
+            (
+                TracingNo,
+                CompanyId,
+                PeriodEndDate,
+                Status,
+                Detail,
+                SheetNames,
+                LastAttemptAtUtc
+            )
+            VALUES
+            (
+                {disclosure.TracingNo},
+                {parentCompanyId.Value},
+                {report.PeriodEndDate},
+                {issueStatus},
+                {detail},
+                {sheetNames},
+                SYSUTCDATETIME()
+            );
+        END;
+        """,
+                    cancellationToken);
+            }
+            else
+            {
+                await dbContext.Database.ExecuteSqlInterpolatedAsync(
+                    $"""
+        DELETE FROM marketintelligence.FundIncomeExtractionIssues
+        WHERE TracingNo = {disclosure.TracingNo};
+        """,
+                    cancellationToken);
+            }
 
             await transaction.CommitAsync(cancellationToken);
+
+            if (incomeRowsSaved > 0 && logger.IsEnabled(LogLevel.Information))
+            {
+                logger.LogInformation(
+                    "Fund income saved. Symbol={Symbol}, TracingNo={TracingNo}, Period={Period}, Rows={Rows}",
+                    disclosure.Symbol, disclosure.TracingNo, report.PeriodEndDate, incomeRowsSaved);
+            }
 
             return true;
         });
@@ -438,8 +710,9 @@ public sealed class FundPortfolioProcessor(
 
         if ((name.StartsWith("گواهیسپرده", StringComparison.Ordinal) &&
             (name.Contains("شمش", StringComparison.Ordinal) ||
-            name.Contains("سکه", StringComparison.Ordinal))) ||
-            name.StartsWith("مسکاتد", StringComparison.Ordinal))
+             name.Contains("سکه", StringComparison.Ordinal))) ||
+            name.StartsWith("مسکاتد", StringComparison.Ordinal) ||
+            name.StartsWith("شمشطلا", StringComparison.Ordinal))
         {
             return PortfolioAssetType.Commodity;
         }

@@ -44,8 +44,7 @@ function matchesMode(
     company: CompanyProfile,
     mode: CompanyLookupMode,
 ): boolean {
-    const isFund = Number(company.yVal) === 305;
-
+    const isFund = company.isFund;
     switch (mode) {
         case "fund":
             return isFund;

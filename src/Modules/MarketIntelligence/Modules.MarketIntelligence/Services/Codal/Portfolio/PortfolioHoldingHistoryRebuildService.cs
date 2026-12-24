@@ -11,24 +11,30 @@ namespace FSH.Modules.MarketIntelligence.Services.Codal.Portfolio;
 
 public sealed class PortfolioHoldingHistoryRebuildService(
     MarketIntelligenceDbContext dbContext,
-    InvestmentPortfolioProcessor portfolioProcessor)
+    InvestmentPortfolioProcessor portfolioProcessor,
+    InstrumentTypes instrumentTypes)
 {      
     public async Task<int> RebuildAsync(
         int parentCompanyId,
         CancellationToken cancellationToken = default)
-    {        
+    {
         int isHolding = await dbContext.Database
             .SqlQuery<int>($"""
-            SELECT CASE WHEN EXISTS
-            (
-                SELECT 1
-                FROM marketintelligence.CompanyProfileView
-                WHERE CompanyId = {parentCompanyId}
-                  AND ( MonthlyReportingType = 2 OR YVal = '305'
-            )
-            )
-            THEN 1 ELSE 0 END AS [Value]
-            """)
+                    SELECT CASE WHEN EXISTS
+                    (
+                       SELECT 1
+                       FROM marketintelligence.CompanyProfileView
+                       WHERE CompanyId = {parentCompanyId}
+                       AND
+                       (
+                          MonthlyReportingType = 2
+                          OR CHARINDEX(
+                             N',' + CONVERT(NVARCHAR(20), YVal) + N',',
+                             {instrumentTypes.FundYValsLookup}
+                       ) > 0
+                    ))
+                    THEN 1 ELSE 0 END AS [Value]
+                    """)
             .SingleAsync(cancellationToken);
 
         if (isHolding != 1)

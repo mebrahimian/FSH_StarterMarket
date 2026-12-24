@@ -1,4 +1,5 @@
-﻿import { lazy, Suspense, type ComponentType } from "react";
+﻿import { usePremiumAccess } from "@/auth/use-premium-access";
+import { lazy, Suspense, type ComponentType } from "react";
 import { createBrowserRouter, Navigate } from "react-router-dom";
 import { AppShell } from "@/components/layout/app-shell";
 import { ProtectedRoute } from "@/auth/protected-route";
@@ -207,7 +208,19 @@ function RouteFallback() {
 function withSuspense(node: React.ReactNode) {
   return <Suspense fallback={<RouteFallback />}>{node}</Suspense>;
 }
+function FundValuationSnapshotsPage() {
+    const { canAccessPremium, isChecking } = usePremiumAccess();
 
+    if (isChecking) {
+        return <RouteFallback />;
+    }
+
+    if (!canAccessPremium) {
+        return <Navigate to="/subscription" replace />;
+    }
+
+    return <PortfolioValuationSnapshotsPage mode="fund" />;
+}
 export const router = createBrowserRouter([
   {
     path: "/login",
@@ -338,6 +351,10 @@ export const router = createBrowserRouter([
             {
                 path: "portfolio-intelligence/valuations",
                 element: withSuspense(<PortfolioValuationSnapshotsPage />),
+            },
+            {                
+                path: "fund-intelligence/valuations",                
+                element: withSuspense(<FundValuationSnapshotsPage />),            
             },
             {                
                 path: "portfolio-intelligence/performance",                
