@@ -39,12 +39,10 @@ export function AuthLayout({
             {/* Auth Content */}
             <main
                 dir="ltr"
-                className="relative z-20 flex min-h-screen items-center justify-center px-4 py-20 sm:px-8 lg:justify-start lg:px-[2%]"
-            >
-                <div
-                    dir={i18n.dir()}
-                    className="w-full max-w-lg"
-                >
+               className="relative z-20 flex min-h-screen items-center justify-center px-4 py-10 sm:px-8 lg:items-start lg:justify-start lg:px-[2%] lg:pt-[16vh] lg:pb-6">
+                <div                
+                      dir={i18n.dir()}                      
+                      className="w-full max-w-md lg:w-[25.5vw] lg:max-w-none">
                     {children}
                 </div>
             </main>

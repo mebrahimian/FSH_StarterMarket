@@ -19,16 +19,18 @@ using System.Globalization;
 using System.Net;
 using System.Security.Claims;
 using System.Text;
+using FSH.Framework.Web.Origin;
+using Microsoft.Extensions.Options;
 
 namespace FSH.Modules.Identity.Services;
-
 internal sealed class UserRegistrationService(
     UserManager<FshUser> userManager,
     IdentityDbContext db,
     IJobService jobService,
     IMailService mailService,
     IMultiTenantContextAccessor<AppTenantInfo> multiTenantContextAccessor,
-    IOutboxStore outboxStore) : IUserRegistrationService
+    IOutboxStore outboxStore,
+    IOptions<OriginOptions> originOptions) : IUserRegistrationService
 {
     public async Task<string> GetOrCreateFromPrincipalAsync(ClaimsPrincipal principal, CancellationToken cancellationToken = default)
     {
@@ -62,10 +64,13 @@ internal sealed class UserRegistrationService(
         CancellationToken cancellationToken)
     {
         ValidatePasswordMatch(password, confirmPassword);
-
+        origin = GetFrontendOrigin();
         var user = await CreateUserWithPasswordAsync(firstName, lastName, email, userName, password, phoneNumber);
         await AssignDefaultRoleAndGroupsAsync(user, "System", cancellationToken);
-        await SendConfirmationEmailAsync(user, origin, cancellationToken);
+        await SendConfirmationEmailAsync(
+            user,
+            GetFrontendOrigin(),
+            cancellationToken);
         await PublishUserRegisteredAsync(user, "Identity", cancellationToken);
 
         return user.Id;
@@ -338,26 +343,7 @@ internal sealed class UserRegistrationService(
         await outboxStore.AddAsync(integrationEvent, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<string> GetEmailVerificationUriAsync(FshUser user, string origin)
-    {
-        EnsureValidTenant();
-
-        string code = await userManager.GenerateEmailConfirmationTokenAsync(user);
-        code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code));
-
-        const string route = "api/v1/identity/confirm-email";
-        var endpointUri = new Uri(string.Concat($"{origin}/", route));
-
-        string verificationUri = QueryHelpers.AddQueryString(endpointUri.ToString(), QueryStringKeys.UserId, user.Id);
-        verificationUri = QueryHelpers.AddQueryString(verificationUri, QueryStringKeys.Code, code);
-        verificationUri = QueryHelpers.AddQueryString(
-            verificationUri,
-            MultitenancyConstants.Identifier,
-            multiTenantContextAccessor?.MultiTenantContext?.TenantInfo?.Id!);
-
-        return verificationUri;
-    }
-
+    
     private static string BuildConfirmationEmailHtml(string userName, string confirmationUrl)
     {
         return $"""
@@ -421,4 +407,46 @@ internal sealed class UserRegistrationService(
             </html>
             """;
     }
+    private string GetFrontendOrigin()
+    {
+        var frontendUrl = originOptions.Value.FrontendUrl;
+
+        if (frontendUrl is null ||
+            !frontendUrl.IsAbsoluteUri ||
+            (frontendUrl.Scheme != Uri.UriSchemeHttps &&
+             frontendUrl.Scheme != Uri.UriSchemeHttp) ||
+            !string.IsNullOrEmpty(frontendUrl.UserInfo) ||
+            !string.IsNullOrEmpty(frontendUrl.Query) ||
+            !string.IsNullOrEmpty(frontendUrl.Fragment))
+        {
+            throw new InvalidOperationException(
+                "A valid FrontendUrl must be configured.");
+        }
+
+        return frontendUrl.AbsoluteUri.TrimEnd('/');
+    }
+    private async Task<string> GetEmailVerificationUriAsync(
+    FshUser user,
+    string origin)
+    {
+        EnsureValidTenant();
+
+        string code =
+            await userManager.GenerateEmailConfirmationTokenAsync(user);
+
+        code = WebEncoders.Base64UrlEncode(
+            Encoding.UTF8.GetBytes(code));
+
+        return QueryHelpers.AddQueryString(
+            $"{origin.TrimEnd('/')}/confirm-email",
+            new Dictionary<string, string?>
+            {
+                [QueryStringKeys.UserId] = user.Id,
+                [QueryStringKeys.Code] = code,
+                [MultitenancyConstants.Identifier] =
+                    multiTenantContextAccessor
+                        .MultiTenantContext?.TenantInfo?.Id
+            });
+    }
+    
 }

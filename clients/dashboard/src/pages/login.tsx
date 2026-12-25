@@ -440,14 +440,20 @@ return (
                         </button>
 
                         {/* Register Link */}
-                        <div className="pt-2 text-center text-xs text-slate-600">
-                            {t("auth.login.noAccount")}{" "}
-                            <Link
-                                to="/register"
-                                className="font-bold text-[var(--color-primary)] hover:underline"
-                            >
-                                {t("auth.login.register")}
-                            </Link>
+                        <div className="space-y-2 border-t border-slate-100 pt-4">
+                           <p className="text-center text-xs text-slate-500">
+                               {t("auth.login.noAccount")}
+                           </p>
+
+                           <Link
+                              to="/register"
+                              className="flex h-11 w-full items-center justify-center gap-2
+                              rounded-xl border border-[var(--color-primary)]
+                              text-[13px] font-bold text-[var(--color-primary)]
+                              transition hover:bg-[var(--color-primary-soft)]">
+                              <Sparkles className="size-4" />                              
+                                 {t("auth.login.register")}
+                           </Link>
                         </div>
                     </form>
 

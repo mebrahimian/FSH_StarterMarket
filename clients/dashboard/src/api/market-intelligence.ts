@@ -995,6 +995,7 @@ export type MySubscriptionSelectionsResponse = {
     maxPortfolioValuationSymbols: number;
     selectedCompanyIds: SubscriptionSelectedSymbolDto[];
     selectedPortfolioValuationCompanyIds: SubscriptionSelectedSymbolDto[];
+    defaultPortfolioValuationCompanyIds?: SubscriptionSelectedSymbolDto[];
 };
 
 export function getMySubscriptionSelections():

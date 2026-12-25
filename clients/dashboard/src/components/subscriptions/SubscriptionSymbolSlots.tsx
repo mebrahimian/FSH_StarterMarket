@@ -16,7 +16,8 @@ type SubscriptionSymbolSlotsProps = {
     selected: SubscriptionSelectedSymbol[];
     onAdd?: () => void;
     loading?: boolean;
-    systemFixed?: boolean;
+    systemFixed?: boolean;    
+    unavailableMessage?: string;
 };
 
 export function SubscriptionSymbolSlots({
@@ -26,7 +27,8 @@ export function SubscriptionSymbolSlots({
     selected,
     onAdd,
     loading = false,
-    systemFixed = false,
+    systemFixed = false,    
+    unavailableMessage,
 }: SubscriptionSymbolSlotsProps) {
     const { t, i18n } = useTranslation("marketIntelligence");
 
@@ -106,7 +108,7 @@ export function SubscriptionSymbolSlots({
                 </div>
             ) : limit === 0 ? (
                 <div className="rounded-lg border border-border/70 bg-muted/30 px-3 py-3 text-center text-sm text-muted-foreground">
-                    {t("subscription.symbolSlots.unavailable")}
+                    {unavailableMessage ?? t("subscription.symbolSlots.unavailable")}
                 </div>
             ) : (
                 <div className="grid grid-cols-2 overflow-hidden rounded-xl border border-border/70 bg-background sm:grid-cols-3 lg:grid-cols-5">

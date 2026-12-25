@@ -286,10 +286,13 @@ public sealed class CodalCollectorService : ICodalCollectorService
                     cancellationToken);
             }
             catch (Exception ex) when (
-                ex is FormatException or
-                System.Text.Json.JsonException or
-                HttpRequestException or
-                System.IO.InvalidDataException)
+               !cancellationToken.IsCancellationRequested &&
+               ex is not ObjectDisposedException &&
+               (ex is FormatException or
+               System.Text.Json.JsonException or
+               HttpRequestException or
+               System.IO.InvalidDataException or
+               InvalidOperationException))
             {
                 _dbContext.ChangeTracker.Clear();
 
@@ -369,6 +372,7 @@ public sealed class CodalCollectorService : ICodalCollectorService
             .ToListAsync(cancellationToken);
 
         int processed = 0;
+        List<long> incompleteTracingNos = [];
         int updated = 0;
         int skipped = 0;
         int failed = 0;
@@ -563,6 +567,7 @@ public sealed class CodalCollectorService : ICodalCollectorService
         int incomplete = 0;
         int skipped = 0;
         int processed = 0;
+        List<long> incompleteTracingNos = [];
 
         foreach (var target in targets)
         {
@@ -582,7 +587,7 @@ public sealed class CodalCollectorService : ICodalCollectorService
             string stage = "Parse";
 
             try
-            {
+            {                
                 var processors = _processors
                     .Where(x => x.CanProcess(disclosure))
                     .ToList();
@@ -611,15 +616,18 @@ public sealed class CodalCollectorService : ICodalCollectorService
                 completed++;
             }
             catch (Exception ex) when (
-                ex is FormatException or
-                System.Text.Json.JsonException or
-                HttpRequestException or
-                System.IO.InvalidDataException)
+               !cancellationToken.IsCancellationRequested &&
+               ex is not ObjectDisposedException &&
+                 (ex is FormatException or
+                 System.Text.Json.JsonException or
+                 HttpRequestException or
+                 System.IO.InvalidDataException or
+                 InvalidOperationException))
             {
                 _dbContext.ChangeTracker.Clear();
 
                 incomplete++;
-
+                incompleteTracingNos.Add(target.TracingNo);
                 bool logged = await _processingLogService.TryLogAsync(
                     operation: "Reprocess",
                     stage: stage,
@@ -662,6 +670,15 @@ public sealed class CodalCollectorService : ICodalCollectorService
             completed,
             incomplete,
             skipped);
+        }
+        if (incompleteTracingNos.Count > 0 &&
+            _logger.IsEnabled(LogLevel.Warning))
+        {
+            _logger.LogWarning(
+                "Reprocess incomplete disclosures. " +
+                "Count={Count}, TracingNos={TracingNos}",
+                incompleteTracingNos.Count,
+                string.Join(",", incompleteTracingNos));
         }
     }
     public async Task CollectDisclosuresOnlyAsync(string fromDate, string toDate, CancellationToken cancellationToken = default)

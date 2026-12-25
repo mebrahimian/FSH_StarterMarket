@@ -593,6 +593,20 @@ public sealed partial class FundPortfolioReader(
                 {
                     sellQuantity = -Math.Abs(sellQuantity.Value);
                 }
+                // Ignore empty placeholder rows without financial activity.
+                if (normalizedName.Count(char.IsLetter) < 2 &&
+                    columns.Skip(1).Take(11).All(column =>
+                        ReadNumber(reader.GetValue(column)) == 0m) &&
+                    (capitalIncreaseQuantity ?? 0m) == 0m &&
+                    ReadNumber(
+                        (Convert.ToString(
+                            reader.GetValue(columns[12]),
+                            CultureInfo.InvariantCulture) ?? string.Empty)
+                        .Trim()
+                        .TrimEnd('%', '٪')) == 0m)
+                {
+                    continue;
+                }
                 positions.Add(new FundPortfolioRow(
                     name,
                     ReadNumber(reader.GetValue(columns[1])),

@@ -5,6 +5,8 @@ using FSH.Modules.MarketIntelligence.Domain;
 using Microsoft.EntityFrameworkCore;
 using System.Data;
 using System.Data.Common;
+using System.Globalization;
+using System.Net;
 
 namespace FSH.Modules.MarketIntelligence.Services.Codal.Portfolio;
 
@@ -32,11 +34,37 @@ public sealed class PortfolioChildCompanyResolver(
             "سایرسهامدرجشدهدربازارهایپایهفرابورس"
         };
 
+    private static string CleanPortfolioName(string? rawCompanyName)
+    {
+        if (string.IsNullOrWhiteSpace(rawCompanyName))
+        {
+            return string.Empty;
+        }
+
+        string decoded = WebUtility.HtmlDecode(rawCompanyName);
+
+        return new string(
+            decoded
+                .Where(c => char.GetUnicodeCategory(c) !=
+                    UnicodeCategory.Format)
+                .ToArray())
+            .Trim();
+    }
+
+    private static bool IsExcludedNormalizedName(string fSortName)
+    {
+        return string.IsNullOrWhiteSpace(fSortName) ||
+            fSortName.Count(char.IsLetter) < 2 ||
+            fSortName is "حقتقدم" or ")حقتقدم(" or "(تقدم)" ||
+            ExcludedPortfolioNames.Contains(fSortName);
+    }
+
     public static bool IsExcludedPortfolioName(string? rawCompanyName)
     {
-        return !string.IsNullOrWhiteSpace(rawCompanyName) &&
-            ExcludedPortfolioNames.Contains(
-                NormalizeForMatch(rawCompanyName));
+        string fSortName = NormalizeForMatch(
+            CleanPortfolioName(rawCompanyName));
+
+        return IsExcludedNormalizedName(fSortName);
     }
     private async Task<int?> EnsureRightsMasterInfoAsync(
     int parentCompanyId,

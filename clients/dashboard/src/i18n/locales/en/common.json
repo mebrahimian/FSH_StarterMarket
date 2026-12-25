@@ -66,6 +66,18 @@
       "register": "Sign Up",
       "inactivityNotice": "Your previous session ended due to inactivity.",
       "loginFailed": "Sign-in failed."
+    },
+    "confirmEmail": {
+      "verifyingTitle": "Verifying Your Email",
+      "verifyingDescription": "We are verifying your account activation link.",
+      "successTitle": "Welcome to Sadaf Bourse",
+      "successSubtitle": "Your account has been successfully activated",
+      "successDescription": "You can now sign in and explore our capital market intelligence features.",
+      "errorTitle": "Email Verification Failed",
+      "errorDescription": "Email verification failed. The activation link may have expired or the server may be unavailable.",
+      "invalidLink": "Your account activation link is incomplete.",
+      "continueToLogin": "Sign In to Sadaf Bourse",
+      "backToLogin": "Back to Sign In"
     }
   }
   }

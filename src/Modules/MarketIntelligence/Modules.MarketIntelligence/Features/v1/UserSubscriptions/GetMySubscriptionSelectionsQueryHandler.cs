@@ -2,6 +2,7 @@
 using FSH.Modules.MarketIntelligence.Data;
 using Mediator;
 using Microsoft.EntityFrameworkCore;
+using static FSH.Framework.BuildingBlocks.Shared.Globalization.PersianTextNormalizer;
 
 namespace FSH.Modules.MarketIntelligence.Features.v1.UserSubscriptions;
 
@@ -86,11 +87,37 @@ public sealed class GetMySubscriptionSelectionsQueryHandler(
                 ? new(id, company.Symbol, company.CompanyName)
                 : new(id, null, null);
 
+        var fixedSymbols = PortfolioValuationDefaults.Symbols
+     .Select(NormalizeForMatch)
+     .ToArray();
+
+        var companyRows = await dbContext.CompanyMaster
+            .AsNoTracking()
+            .Where(x => x.Symbol != null)
+            .Select(x => new
+            {
+                x.CompanyId,
+                x.Symbol,
+                x.CompanyName
+            })
+            .ToListAsync(cancellationToken);
+
+        var defaultCompanies = fixedSymbols
+            .SelectMany(symbol => companyRows.Where(x =>
+                !string.IsNullOrWhiteSpace(x.Symbol) &&
+                NormalizeForMatch(x.Symbol) == symbol))
+            .Select(x => new SubscriptionSelectedSymbolDto(
+                x.CompanyId,
+                x.Symbol,
+                x.CompanyName))
+            .ToArray();
+
         return new GetMySubscriptionSelectionsResponse(
             PlanKey: planKey,
             MaxSelectedSymbols: limits.MaxSelectedSymbols,
             MaxPortfolioValuationSymbols: limits.MaxPortfolioValuationSymbols,
             SelectedCompanyIds: selected.Select(ToDto).ToArray(),
-            SelectedPortfolioValuationCompanyIds: valuationSelected.Select(ToDto).ToArray());
+            SelectedPortfolioValuationCompanyIds: valuationSelected.Select(ToDto).ToArray(),
+            DefaultPortfolioValuationCompanyIds: defaultCompanies);
     }
 }

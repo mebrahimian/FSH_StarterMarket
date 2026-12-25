@@ -10,7 +10,8 @@ public sealed record GetMySubscriptionSelectionsResponse(
     int MaxSelectedSymbols,
     int MaxPortfolioValuationSymbols,
     SubscriptionSelectedSymbolDto[] SelectedCompanyIds,
-    SubscriptionSelectedSymbolDto[] SelectedPortfolioValuationCompanyIds);
+    SubscriptionSelectedSymbolDto[] SelectedPortfolioValuationCompanyIds,
+    SubscriptionSelectedSymbolDto[] DefaultPortfolioValuationCompanyIds);
 public sealed record SubscriptionSelectedSymbolDto(
     int CompanyId,
     string? Symbol,

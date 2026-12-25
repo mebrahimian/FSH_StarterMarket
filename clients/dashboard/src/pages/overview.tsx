@@ -1,3 +1,4 @@
+import { CustomerOverviewPage } from "@/pages/market-intelligence/customer-overview";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -940,6 +941,18 @@ function SetupTile({ spec }: { spec: SetupTileSpec }) {
 // ────────────────────────────────────────────────────────────────────────
 
 export function OverviewPage() {
+    const { user } = useAuth();
+
+    if (!user) {
+        return null;
+    }
+
+    return user.isAdmin
+        ? <AdminOverviewPage />
+        : <CustomerOverviewPage />;
+}
+
+function AdminOverviewPage() {
   const { user } = useAuth();
   const { status: sseStatus, eventCount } = useSseStatus();
   const { events } = useSseEvents();

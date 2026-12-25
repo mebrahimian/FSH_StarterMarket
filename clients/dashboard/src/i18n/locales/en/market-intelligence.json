@@ -262,6 +262,7 @@
       "fixedCount": "{{count}} fixed stocks",
       "remaining": "{{count}} slots remaining",
       "allAvailable": "All stocks are available without selection.",
+      "valuationUnavailable": "Stock selection is not available in this plan. {{symbols}} are available to you.",
       "unavailable": "Stock selection is not available on this plan.",
       "locked": "Permanent selection, cannot be changed",
       "choose": "Select stock",

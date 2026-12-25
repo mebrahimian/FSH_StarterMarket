@@ -49,13 +49,9 @@ internal static class PerformanceAccess
             .Select(x => x.CompanyId)
             .ToHashSet();
 
-        var fixedSymbols = new HashSet<string>(
-            StringComparer.Ordinal)
-        {
-            NormalizeForMatch("شستا"),
-            NormalizeForMatch("وغدیر"),
-            NormalizeForMatch("وبانک")
-        };
+        var fixedSymbols = PortfolioValuationDefaults.Symbols
+            .Select(NormalizeForMatch)
+            .ToHashSet(StringComparer.Ordinal);
 
         var companies = await dbContext.CompanyMaster
             .AsNoTracking()

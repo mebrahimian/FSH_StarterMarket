@@ -19,6 +19,7 @@ public sealed class FundPortfolioProcessor(
     ILogger<FundPortfolioProcessor> logger,
     IPortfolioChildCompanyResolver childCompanyResolver,
     InvestmentPortfolioProcessor portfolioProcessor,
+    PortfolioHoldingHistoryRebuildService holdingHistoryRebuildService,
     PortfolioOwnershipMonthlyRebuildService ownershipRebuildService,
     CalculationChangeService calculationChangeService,
     InstrumentTypes instrumentTypes)
@@ -557,20 +558,78 @@ public sealed class FundPortfolioProcessor(
             }
             await dbContext.SaveChangesAsync(cancellationToken);
 
-            IReadOnlyList<InvestmentPortfolioPosition> previousPortfolio =
-                await portfolioProcessor.GetPreviousPortfolioAsync(
-                    parentCompanyId.Value,
-                    report.PeriodEndDate,
-                    PortfolioSourceType.FundPortfolio,
-                    cancellationToken);
+            string? holdingParentSymbol = await dbContext.CompanyMaster
+    .AsNoTracking()
+    .Where(x =>
+        x.CompanyId == parentCompanyId.Value &&
+        x.IsListed)
+    .Select(x => x.Symbol)
+    .SingleOrDefaultAsync(cancellationToken);
 
-            bool holdingHistoryUpdated =
-                await portfolioProcessor.TryApplyHoldingEntryExitAsync(
-                    disclosure.Symbol,
-                    previousPortfolio,
-                    entities,
-                    report.PeriodEndDate,
-                    cancellationToken);
+            if (string.IsNullOrWhiteSpace(holdingParentSymbol))
+            {
+                throw new InvalidOperationException(
+                    $"Parent company symbol not found. " +
+                    $"CompanyId={parentCompanyId.Value}");
+            }
+
+            holdingParentSymbol = NormalizeForMatch(holdingParentSymbol);
+
+            bool hasHoldingHistory =
+                await dbContext.InvestmentPortfolioHoldingPeriods
+                    .AnyAsync(x =>
+                        x.ParentSymbol == holdingParentSymbol,
+                        cancellationToken);
+
+            bool needsHoldingHistoryRebuild =
+                !hasHoldingHistory &&
+                await dbContext.InvestmentPortfolioPositions
+                    .AnyAsync(x =>
+                        x.ParentCompanyId == parentCompanyId.Value &&
+                        x.SourceType == PortfolioSourceType.FundPortfolio &&
+                        x.AssetType == null &&
+                        x.ChildCompanyId.HasValue &&
+                        x.EndingQuantity.HasValue &&
+                        x.EndingQuantity.Value != 0m,
+                        cancellationToken);
+
+            bool holdingHistoryUpdated;
+
+            if (needsHoldingHistoryRebuild)
+            {
+                int processedMonths =
+                    await holdingHistoryRebuildService.RebuildLockedAsync(
+                        parentCompanyId.Value,
+                        cancellationToken);
+
+                holdingHistoryUpdated = processedMonths > 0;
+
+                if (logger.IsEnabled(LogLevel.Information))
+                {
+                    logger.LogInformation(
+                        "Fund holding history automatically rebuilt. " +
+                        "CompanyId={CompanyId}, ProcessedMonths={ProcessedMonths}",
+                        parentCompanyId.Value,
+                        processedMonths);
+                }
+            }
+            else
+            {
+                IReadOnlyList<InvestmentPortfolioPosition> previousPortfolio =
+                    await portfolioProcessor.GetPreviousPortfolioAsync(
+                        parentCompanyId.Value,
+                        report.PeriodEndDate,
+                        PortfolioSourceType.FundPortfolio,
+                        cancellationToken);
+
+                holdingHistoryUpdated =
+                    await portfolioProcessor.TryApplyHoldingEntryExitAsync(
+                        holdingParentSymbol,
+                        previousPortfolio,
+                        entities,
+                        report.PeriodEndDate,
+                        cancellationToken);
+            }
 
             await dbContext.SaveChangesAsync(cancellationToken);
 

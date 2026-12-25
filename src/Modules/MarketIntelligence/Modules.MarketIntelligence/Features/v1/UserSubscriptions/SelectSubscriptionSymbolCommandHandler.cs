@@ -139,7 +139,33 @@ public sealed class SelectSubscriptionSymbolCommandHandler(
             if (selectedCount >= limit)
                 throw new ConflictException(
                     "Symbol selection limit reached.");
+            if (!isValuation && limits.MaxSymbolsPerIndustry >= 0)
+            {
+                string? industryId = await dbContext
+                    .Set<CompanyIndustry>()
+                    .AsNoTracking()
+                    .Where(x => x.CompanyId == command.CompanyId)
+                    .Select(x => x.IndustryId)
+                    .FirstOrDefaultAsync(cancellationToken);
 
+                if (string.IsNullOrWhiteSpace(industryId))
+                    throw new InvalidOperationException(
+                        "Company industry is not defined.");
+
+                int industrySelectedCount = await (
+                    from selectedSymbol in dbContext.UserSelectedSymbols
+                    join industry in dbContext.Set<CompanyIndustry>()
+                        on selectedSymbol.CompanyId equals industry.CompanyId
+                    where selectedSymbol.TenantId == tenantId
+                        && selectedSymbol.UserId == userId
+                        && industry.IndustryId == industryId
+                    select selectedSymbol.CompanyId
+                ).CountAsync(cancellationToken);
+
+                if (industrySelectedCount >= limits.MaxSymbolsPerIndustry)
+                    throw new ConflictException(
+                        "Symbol selection limit for this industry reached.");
+            }
             if (isValuation)
             {
                 dbContext.UserSelectedPortfolioValuationSymbols.Add(

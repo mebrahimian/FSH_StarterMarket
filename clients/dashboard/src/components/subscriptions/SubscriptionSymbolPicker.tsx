@@ -1,12 +1,54 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, LockKeyhole, Search, X } from "lucide-react";
+import { ApiRequestError } from "@/lib/api-client";
 import {
     searchSubscriptionCompanies,
     selectSubscriptionSymbol,
     type SubscriptionCompany,
     type SubscriptionSymbolPurpose,
 } from "@/api/market-intelligence";
+
+function getSelectionErrorMessage(error: unknown): string {
+    if (error instanceof ApiRequestError) {
+        const errors = error.problem?.errors;
+
+        const messages = Array.isArray(errors)
+            ? errors
+            : errors
+                ? Object.values(errors).flat()
+                : [];
+
+        const detail = [
+            error.problem?.detail,
+            ...messages,
+            error.message,
+        ].join(" ").toLowerCase();
+
+        if (detail.includes("symbol selection limit for this industry reached"))
+            return "سقف انتخاب سهام از این صنعت تکمیل شده است. لطفاً سهمی از صنعت دیگری انتخاب کنید.";
+
+        if (detail.includes("symbol selection limit reached"))
+            return "سهمیه انتخاب سهام شما تکمیل شده است.";
+
+        if (detail.includes("symbol already selected"))
+            return "این نماد قبلاً انتخاب شده است.";
+
+        if (detail.includes("default valuation symbols"))
+            return "این نماد به‌صورت پیش‌فرض در دسترس شما قرار دارد و نیازی به انتخاب آن نیست.";
+
+        if (detail.includes("free valuation symbols"))
+            return "در اشتراک رایگان امکان انتخاب اختصاصی شرکت‌های سرمایه‌گذاری وجود ندارد.";
+
+        if (detail.includes("company industry is not defined"))
+            return "اطلاعات صنعت این شرکت تکمیل نشده است و فعلاً امکان انتخاب آن وجود ندارد.";
+
+        if (detail.includes("company has no portfolio valuation data"))
+            return "اطلاعات ارزش‌گذاری پرتفوی این شرکت در دسترس نیست.";
+    }
+
+    return "ثبت انتخاب انجام نشد. لطفاً دوباره تلاش کنید.";
+}
 
 type SubscriptionSymbolPickerProps = {
     open: boolean;
@@ -144,7 +186,7 @@ export function SubscriptionSymbolPicker({
 
                     {selectMutation.isError && (
                         <p role="alert" className="text-sm text-destructive">
-                            {selectMutation.error instanceof Error ? selectMutation.error.message : "ثبت انتخاب انجام نشد."}
+                            {getSelectionErrorMessage(selectMutation.error)}
                         </p>
                     )}
                 </div>

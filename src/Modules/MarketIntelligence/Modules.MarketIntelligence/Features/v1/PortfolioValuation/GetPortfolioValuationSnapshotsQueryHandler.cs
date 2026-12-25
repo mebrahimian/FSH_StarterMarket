@@ -81,12 +81,9 @@ public sealed class GetPortfolioValuationSnapshotsQueryHandler(
 
         var companies = companyRows
             .ToDictionary(x => x.CompanyId);
-        var fixedSymbols = new HashSet<string>(StringComparer.Ordinal)
-        {
-            NormalizeForMatch("شستا"),
-            NormalizeForMatch("وغدیر"),
-            NormalizeForMatch("وبانک")
-};
+        var fixedSymbols = PortfolioValuationDefaults.Symbols
+            .Select(NormalizeForMatch)
+            .ToHashSet(StringComparer.Ordinal);
 
         var fixedCompanyIds = companyRows
             .Where(x =>

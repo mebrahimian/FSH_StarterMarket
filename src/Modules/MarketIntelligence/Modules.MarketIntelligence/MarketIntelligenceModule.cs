@@ -765,8 +765,9 @@ namespace FSH.Modules.MarketIntelligence
                                   MonthlyReportCountSince1398,
                                   MonthlyPublishDateTime
                            FROM marketintelligence.CompanyProfileView
-                           """)
+                """)
                         .ToListAsync(cancellationToken);
+
                 return Results.Ok(profiles);
             });
             group.MapGet("/subscriptions/companies",
@@ -774,57 +775,65 @@ namespace FSH.Modules.MarketIntelligence
                     string search,
                     int purpose,
                     MarketIntelligenceDbContext dbContext,
+                    InstrumentTypes instrumentTypes,
                     CancellationToken cancellationToken) =>
-            {
-                search = search?.Trim() ?? string.Empty;
-
-                if (purpose is not (1 or 2))
-                    return Results.BadRequest("Invalid purpose.");
-
-                if (search.Length < 2)
-                    return Results.Ok(Array.Empty<object>());
-
-                // Normalize search using the existing SQL function
-                string normalizedSearch = await dbContext.Database
+                {
+                    search = search?.Trim() ?? string.Empty;
+                    if (purpose is not (1 or 2))
+                        return Results.BadRequest("Invalid purpose.");
+                    if (search.Length < 2)
+                        return Results.Ok(Array.Empty<object>());
+                    string normalizedSearch = await dbContext.Database
                     .SqlQuery<string>(
                         $"SELECT dbo.NormalizeForMatch({search}) AS [Value]")
                     .SingleAsync(cancellationToken);
-
-                var companies = dbContext.Database
+                    var companies = dbContext.Database
                     .SqlQuery<SubscriptionCompanySearchRow>($"""
-        SELECT
-            CompanyId,
-            Symbol,
-            CompanyName,
-            NormalizedSymbol,
-            NormalizedName
-        FROM marketintelligence.MasterInfo
-        """);
+                           SELECT
+                               CompanyId,
+                               Symbol,
+                               CompanyName,
+                               NormalizedSymbol,
+                               NormalizedName
+                           FROM marketintelligence.CompanyProfileView
+                           WHERE CHARINDEX(
+                               N',' + CONVERT(NVARCHAR(20), YVal) + N',',
+                               {instrumentTypes.FundYValsLookup}
+                           ) = 0
+                           AND (
+                               ({purpose} = 1 AND MonthlyReportingType <> 2)
+                               OR
+                               ({purpose} = 2 AND MonthlyReportingType = 2)
+                           )
+                           """);
 
-                var filtered = companies.Where(x =>
-                    (x.NormalizedSymbol.Contains(normalizedSearch)) ||
-                    (x.NormalizedName != null &&
-                     x.NormalizedName.Contains(normalizedSearch)));
-                if (purpose == 2)
-                {
-                    string[] fixedSymbols =[NormalizeForMatch("شستا"),
-                                            NormalizeForMatch("وغدیر"),
-                                            NormalizeForMatch("وبانک")
-                                           ];
-                    filtered = filtered.Where(x =>
-                        !fixedSymbols.Contains(x.NormalizedSymbol) &&
-                        dbContext.InvestmentPortfolioPositions
-                            .Any(p => p.ParentCompanyId == x.CompanyId));
-                }
-                var result = await filtered
-                    .OrderByDescending(x => x.Symbol == search)
-                    .ThenByDescending(x => x.Symbol.StartsWith(search))
-                    .ThenBy(x => x.Symbol)
-                    .Take(20)
-                    .ToListAsync(cancellationToken);
-                return Results.Ok(result);                
-            })
-              .RequireAuthorization();
+                    var filtered = companies.Where(x =>
+            x.NormalizedSymbol.Contains(normalizedSearch) ||
+            (x.NormalizedName != null &&
+             x.NormalizedName.Contains(normalizedSearch)));
+
+        if (purpose == 2)
+        {
+            string[] fixedSymbols = PortfolioValuationDefaults.Symbols
+                .Select(NormalizeForMatch)
+                .ToArray();
+
+            filtered = filtered.Where(x =>
+                !fixedSymbols.Contains(x.NormalizedSymbol) &&
+                dbContext.InvestmentPortfolioPositions
+                    .Any(p => p.ParentCompanyId == x.CompanyId));
+        }
+
+        var result = await filtered
+            .OrderByDescending(x => x.Symbol == search)
+            .ThenByDescending(x => x.Symbol.StartsWith(search))
+            .ThenBy(x => x.Symbol)
+            .Take(20)
+            .ToListAsync(cancellationToken);
+
+        return Results.Ok(result);
+    })
+.RequireAuthorization();
             ////////////////////
             group.MapPost("/codal/reprocess-disclosures",
                 (long[] tracingNos, IJobService jobService, IHostEnvironment environment) =>
