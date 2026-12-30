@@ -1,4 +1,4 @@
-﻿using FSH.Modules.MarketIntelligence.Contracts.Dtos;
+using FSH.Modules.MarketIntelligence.Contracts.Dtos;
 using Mediator;
 
 namespace FSH.Modules.MarketIntelligence.Contracts.v1.Performance;
@@ -32,4 +32,9 @@ public sealed record PerformanceMarketDataDto(
     decimal? Eps,
     decimal? Pe,
     decimal? SectorPe,
-    DateOnly? ValuationDate);
+    DateOnly? ValuationDate,
+    decimal? NavRedemption = null,
+    decimal? NavSubscription = null,
+    DateOnly? NavDate = null,
+    TimeOnly? NavTime = null,
+    decimal? NavPremiumPercent = null);

@@ -1,4 +1,4 @@
-﻿using FSH.Modules.MarketIntelligence.Contracts.Dtos;
+using FSH.Modules.MarketIntelligence.Contracts.Dtos;
 using FSH.Modules.MarketIntelligence.Contracts.v1.Performance;
 using FSH.Modules.MarketIntelligence.Data;
 using FSH.Modules.MarketIntelligence.Domain.Enums;
@@ -24,7 +24,12 @@ public sealed class GetPerformanceHistoryQueryHandler(
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(
             query.CompanyId);
 
-        bool isPortfolio = string.Equals(
+        bool isFund = string.Equals(
+            query.Mode,
+            "fund",
+            StringComparison.OrdinalIgnoreCase);
+
+        bool isPortfolio = isFund || string.Equals(
             query.Mode,
             "portfolio",
             StringComparison.OrdinalIgnoreCase);
@@ -43,6 +48,7 @@ public sealed class GetPerformanceHistoryQueryHandler(
 
         var scope = await PerformanceAccess.GetScopeAsync(
             isPortfolio,
+            isFund,
             dbContext,
             mediator,
             latestDataAccessService,
@@ -65,7 +71,15 @@ public sealed class GetPerformanceHistoryQueryHandler(
         // Subscription access
         // =============================================
 
-        if (isPortfolio && !hasLatestAccess)
+        bool isActualFund =
+            isPortfolio &&
+            await PerformanceAccess.FundCompanyIds(dbContext)
+                .AnyAsync(
+                    x => x == query.CompanyId,
+                    cancellationToken);
+
+        if (isPortfolio &&
+            (!hasLatestAccess || isActualFund != isFund))
         {
             return new PerformanceHistoryResponse
             {
@@ -234,27 +248,74 @@ public sealed class GetPerformanceHistoryQueryHandler(
                     })
                     .FirstOrDefaultAsync(cancellationToken);
 
-                var valuation = await dbContext
-                    .InstrumentValuationHistory
-                    .AsNoTracking()
-                    .Where(x => x.InstrumentId == instrumentId)
-                    .OrderByDescending(x => x.ObservedDate)
-                    .Select(x => new
-                    {
-                        x.Eps,
-                        x.PE,
-                        x.SectorPE,
-                        x.ObservedDate
-                    })
-                    .FirstOrDefaultAsync(cancellationToken);
+                if (isFund)
+                {
+                    var nav = await dbContext
+                        .InstrumentValuationHistory
+                        .AsNoTracking()
+                        .Where(x =>
+                            x.InstrumentId == instrumentId &&
+                            x.NavRedemption > 0 &&
+                            x.NavSubscription > 0)
+                        .OrderByDescending(x => x.ObservedDate)
+                        .Select(x => new
+                        {
+                            x.NavRedemption,
+                            x.NavSubscription,
+                            x.NavTime,
+                            x.ObservedDate
+                        })
+                        .FirstOrDefaultAsync(cancellationToken);
 
-                marketData = new PerformanceMarketDataDto(
-                    price?.ClosingPrice,
-                    price?.TradeDate,
-                    valuation?.Eps,
-                    valuation?.PE,
-                    valuation?.SectorPE,
-                    valuation?.ObservedDate);
+                    decimal? premiumPercent = null;
+
+                    if (price is not null &&
+                        nav is not null &&
+                        nav.NavRedemption is decimal redemption &&
+                        redemption > 0m)
+                    {
+                        premiumPercent =
+                            (price.ClosingPrice - redemption)
+                            / redemption * 100m;
+                    }
+
+                    marketData = new PerformanceMarketDataDto(
+                        ClosingPrice: price?.ClosingPrice,
+                        PriceDate: price?.TradeDate,
+                        Eps: null,
+                        Pe: null,
+                        SectorPe: null,
+                        ValuationDate: null,
+                        NavRedemption: nav?.NavRedemption,
+                        NavSubscription: nav?.NavSubscription,
+                        NavDate: nav?.ObservedDate,
+                        NavTime: nav?.NavTime,
+                        NavPremiumPercent: premiumPercent);
+                }
+                else
+                {
+                    var valuation = await dbContext
+                        .InstrumentValuationHistory
+                        .AsNoTracking()
+                        .Where(x => x.InstrumentId == instrumentId)
+                        .OrderByDescending(x => x.ObservedDate)
+                        .Select(x => new
+                        {
+                            x.Eps,
+                            x.PE,
+                            x.SectorPE,
+                            x.ObservedDate
+                        })
+                        .FirstOrDefaultAsync(cancellationToken);
+
+                    marketData = new PerformanceMarketDataDto(
+                        price?.ClosingPrice,
+                        price?.TradeDate,
+                        valuation?.Eps,
+                        valuation?.PE,
+                        valuation?.SectorPE,
+                        valuation?.ObservedDate);
+                }
             }
         }
 

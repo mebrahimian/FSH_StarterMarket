@@ -1,4 +1,4 @@
-﻿import { usePremiumAccess } from "@/auth/use-premium-access";
+import { usePremiumAccess } from "@/auth/use-premium-access";
 import { lazy, Suspense, type ComponentType } from "react";
 import { createBrowserRouter, Navigate } from "react-router-dom";
 import { AppShell } from "@/components/layout/app-shell";
@@ -93,6 +93,10 @@ const CapitalFlowPage = lazy(
 const PortfolioValuationSnapshotsPage = lazy(
     () => import("@/pages/portfolio-intelligence/valuation-snapshots")
 );
+const FundPerformancePage = lazy(
+    () => import("@/pages/fund-intelligence/performance")
+);
+
 const PortfolioPerformancePage = lazy(
     () => import("@/pages/portfolio-intelligence/performance")
 );
@@ -355,6 +359,10 @@ export const router = createBrowserRouter([
             {                
                 path: "fund-intelligence/valuations",                
                 element: withSuspense(<FundValuationSnapshotsPage />),            
+            },
+            {
+                path: "fund-intelligence/performance",
+                element: withSuspense(<FundPerformancePage />),
             },
             {                
                 path: "portfolio-intelligence/performance",                

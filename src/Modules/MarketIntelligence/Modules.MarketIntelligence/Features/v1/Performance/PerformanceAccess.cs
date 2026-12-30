@@ -1,4 +1,4 @@
-﻿using FSH.Modules.MarketIntelligence.Data;
+using FSH.Modules.MarketIntelligence.Data;
 using FSH.Modules.MarketIntelligence.Features.v1.UserSubscriptions;
 using FSH.Modules.MarketIntelligence.Services.Subscriptions;
 using Mediator;
@@ -9,8 +9,20 @@ namespace FSH.Modules.MarketIntelligence.Features.v1.Performance;
 
 internal static class PerformanceAccess
 {
+    public static IQueryable<int> FundCompanyIds(
+        MarketIntelligenceDbContext dbContext)
+    {
+        return dbContext.Database.SqlQueryRaw<int>(
+            """
+            SELECT DISTINCT CompanyId AS [Value]
+            FROM marketintelligence.CompanyProfileView
+            WHERE YVal IN (N'305', N'315', N'380')
+            """);
+    }
+
     public static async Task<LatestDataAccessScope> GetScopeAsync(
         bool isPortfolio,
+        bool isFund,
         MarketIntelligenceDbContext dbContext,
         IMediator mediator,
         LatestDataAccessService latestDataAccessService,
@@ -25,6 +37,13 @@ internal static class PerformanceAccess
         var selections = await mediator.Send(
             new GetMySubscriptionSelectionsQuery(),
             cancellationToken);
+
+        if (isFund)
+        {
+            return new LatestDataAccessScope(
+                selections.PlanKey == "premium",
+                new HashSet<int>());
+        }
 
         bool allCompanies =
             selections.PlanKey == "premium" &&

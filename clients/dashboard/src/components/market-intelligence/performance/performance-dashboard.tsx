@@ -68,7 +68,8 @@ function PerformanceDashboardContent({
 
     const locale = isPersian ? "fa-IR" : "en-US";
 
-    const isPortfolio = mode === "portfolio";
+    const isFund = mode === "fund";
+    const isPortfolio = mode === "portfolio" || isFund;
     const { data: selections } = useQuery({
     queryKey: [
         "market-intelligence",
@@ -77,7 +78,7 @@ function PerformanceDashboardContent({
         "selections",
     ],
     queryFn: getMySubscriptionSelections,
-    enabled: isPortfolio,
+    enabled: isPortfolio && !isFund,
 });
 
 const defaultSymbols =
@@ -85,7 +86,12 @@ const defaultSymbols =
         ?.map(x => `«${x.symbol}»`)
         .join(isPersian ? "، " : ", ") ?? "";
 
-const accessMessage = t(
+const accessMessage = isFund
+    ? tr(
+        "عملکرد تاریخی صندوق‌ها ویژه کاربران دارای اشتراک طلایی است.",
+        "Historical fund performance is available to Gold subscribers only.",
+    )
+    : t(
     isPortfolio
         ? defaultSymbols
             ? "performanceAccess.portfolio"
@@ -96,7 +102,9 @@ const accessMessage = t(
         symbols: defaultSymbols,
     },
 );
-    const title = isPortfolio
+    const title = isFund
+        ? t("items.fundPortfolioPerformance")
+        : isPortfolio
         ? t("items.portfolioPerformance")
         : t("items.salesPerformance");
 
@@ -185,6 +193,10 @@ const [industriesError, setIndustriesError] =
 useEffect(() => {
     let cancelled = false;
 
+    if (mode === "fund") {
+        return;
+    }
+
     getIndustries(mode)
         .then((response) => {
             if (!cancelled) {
@@ -226,8 +238,8 @@ const industryGroups =
         getPerformanceSnapshots(mode, {
                 periodMonth: query.periodMonth,
     search: query.search,
-    industryId: query.industryId,
-    industryGroupId: query.industryGroupId,
+    industryId: isFund ? "" : query.industryId,
+    industryGroupId: isFund ? "" : query.industryGroupId,
     pageNumber: query.pageNumber,
     pageSize: query.pageSize,
     sortBy: query.sortBy,
@@ -503,8 +515,12 @@ const industryGroups =
                    <p className="text-sm text-muted-foreground">
                         {isPortfolio
                             ? tr(
-                                "تحلیل تغییرات تاریخی ارزش پرتفوی شرکت‌ها از سال ۱۳۹۹",
-                                "Historical portfolio value analysis since 1399",
+                                isFund
+    ? "تحلیل تغییرات تاریخی ارزش پرتفوی صندوق‌ها از سال ۱۳۹۹"
+    : "تحلیل تغییرات تاریخی ارزش پرتفوی شرکت‌ها از سال ۱۳۹۹",
+                                isFund
+    ? "Historical fund portfolio value analysis since 1399"
+    : "Historical portfolio value analysis since 1399",
                             )
                             : tr(
                                 "تحلیل روند فروش و عملکرد تاریخی شرکت‌ها از سال ۱۳۹۹",
@@ -580,8 +596,8 @@ const industryGroups =
         >
             <option value="">
                 {tr(
-                    "آخرین دوره هر شرکت",
-                    "Latest per company",
+                    mode === "fund" ? "آخرین دوره هر صندوق" : "آخرین دوره هر شرکت",
+                                mode === "fund" ? "Latest period of each fund" : "Latest per company",
                 )}
             </option>
 
@@ -648,12 +664,12 @@ const industryGroups =
                                 setSearchInput(event.target.value)
                             }
                             placeholder={tr(
-                                "جستجوی نماد یا نام شرکت...",
-                                "Search symbol or company...",
+                                mode === "fund" ? "جستجوی نماد یا نام صندوق..." : "جستجوی نماد یا نام شرکت...",
+                                mode === "fund" ? "Search symbol or fund name..." : "Search symbol or company...",
                             )}
                             aria-label={tr(
-                                "جستجوی شرکت",
-                                "Search company",
+                                mode === "fund" ? "جستجوی صندوق" : "جستجوی شرکت",
+                                mode === "fund" ? "Search fund" : "Search company",
                             )}
                             className="h-10 min-w-40 flex-1 rounded-md border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
                         />
@@ -671,6 +687,8 @@ const industryGroups =
                         )}
                     </form>
                     <div className="flex min-w-0 flex-col items-center gap-2 sm:flex-row">
+                         {!isFund && (
+                             <>
                          <select
                              value={query.industryId}
                              disabled={industriesLoading || industriesError}
@@ -729,8 +747,10 @@ const industryGroups =
                                  </option>
                              ))}
                          </select>
+                             </>
+                         )}
 
-                         {industriesError && (
+                         {!isFund && industriesError && (
                              <span className="text-xs text-rose-600">
                                  {tr(
                                      "خطا در دریافت صنایع",
@@ -786,7 +806,8 @@ const industryGroups =
                     {loading
                         ? tr("در حال دریافت اطلاعات...", "Loading data...")
                         : !error
-                            ? `${formatNumber(totalCount)} ${tr("شرکت", "companies")}`
+                            ? `${formatNumber(totalCount)} ${tr(mode === "fund" ? "صندوق" : "شرکت",
+                                mode === "fund" ? "funds" : "companies")}`
                             : null}
                 </div>
             </div>
@@ -847,7 +868,8 @@ const industryGroups =
                                     )}
 
                                     {renderSortableHeader(
-                                        tr("نام‌شرکت", "Company"),
+                                        tr(mode === "fund" ? "نام صندوق" : "نام‌شرکت",
+                                mode === "fund" ? "Fund name" : "Company"),
                                         "COMPANYNAME",
                                     )}
 

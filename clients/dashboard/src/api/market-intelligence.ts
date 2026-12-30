@@ -1163,7 +1163,7 @@ export function rebuildHoldingHistory(
 // Sales & Portfolio Performance
 // ==================================================
 
-export type PerformanceMode = "portfolio" | "sales";
+export type PerformanceMode = "portfolio" | "sales" | "fund";
 
 export type PerformanceHistoryWindow = {
     months: number;
@@ -1378,6 +1378,11 @@ export type PerformanceMarketData = {
     pe: number | null;
     sectorPe: number | null;
     valuationDate: string | null;
+    navRedemption: number | null;
+    navSubscription: number | null;
+    navDate: string | null;
+    navTime: string | null;
+    navPremiumPercent: number | null;
 };
 export function rebuildOwnershipMonthly(
     parentCompanyId: number,

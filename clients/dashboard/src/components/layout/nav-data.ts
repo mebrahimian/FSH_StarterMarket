@@ -240,8 +240,17 @@ export const sections: NavSection[] =
             perm: "Permissions.MarketIntelligence.Disclosures.View",
             requiresPremium: true,
         },
+        {
+            to: "/fund-intelligence/performance",
+            label: "Historical Fund Portfolio Performance",
+            labelKey: "items.fundPortfolioPerformance",
+            icon: LineChart,
+            perm: "Permissions.MarketIntelligence.Disclosures.View",
+            requiresPremium: true,
+        },
     ],
     plannedItems: [
+
         {
             to: "/fund-intelligence/asset-composition",
             label: "Asset Composition",

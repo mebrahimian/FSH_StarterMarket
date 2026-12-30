@@ -38,7 +38,7 @@ export function PerformanceAnalysis({
         isPersian ? fa : en;
 
     const locale = isPersian ? "fa-IR" : "en-US";
-    const isPortfolio = mode === "portfolio";
+    const isPortfolio = mode === "portfolio" || mode === "fund";
 
     function formatNumber(
         value: number | null | undefined,

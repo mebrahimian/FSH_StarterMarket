@@ -1319,6 +1319,35 @@ namespace FSH.Modules.MarketIntelligence
                                 ON grp.IndustryGroupId = ci.IndustryGroupId
                                 AND grp.IndustryId = ci.IndustryId
                             WHERE p.PeriodEndDate >= '1399/01/01'
+                              AND NOT EXISTS (
+                                  SELECT 1
+                                  FROM marketintelligence.CompanyProfileView cp
+                                  WHERE cp.CompanyId = p.CompanyId
+                                    AND cp.YVal IN (N'305', N'315', N'380')
+                              )
+                            """,
+
+                        "FUND" => """
+                            SELECT DISTINCT
+                                RTRIM(ind.IndustryId) AS IndustryId,
+                                ind.IndustryName,
+                                RTRIM(grp.IndustryGroupId) AS IndustryGroupId,
+                                grp.IndustryGroupName
+                            FROM marketintelligence.PortfolioPerformanceSnapshots p
+                            INNER JOIN marketintelligence.CompanyIndustries ci
+                                ON ci.CompanyId = p.CompanyId
+                            INNER JOIN dbo.Industries ind
+                                ON ind.IndustryId = ci.IndustryId
+                            LEFT JOIN dbo.IndustryGroups grp
+                                ON grp.IndustryGroupId = ci.IndustryGroupId
+                                AND grp.IndustryId = ci.IndustryId
+                            WHERE p.PeriodEndDate >= '1399/01/01'
+                              AND EXISTS (
+                                  SELECT 1
+                                  FROM marketintelligence.CompanyProfileView cp
+                                  WHERE cp.CompanyId = p.CompanyId
+                                    AND cp.YVal IN (N'305', N'315', N'380')
+                              )
                             """,
 
                         "SALES" => """

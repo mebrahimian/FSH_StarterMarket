@@ -30,7 +30,7 @@ export function PerformanceChart({
         isPersian ? fa : en;
 
     const locale = isPersian ? "fa-IR" : "en-US";
-    const isPortfolio = mode === "portfolio";
+    const isPortfolio = mode === "portfolio" || mode === "fund";
 
     const [range, setRange] = useState(12);
 
@@ -209,7 +209,13 @@ export function PerformanceChart({
     }
 
     const marketData = data?.marketData;
-    const marketCards = [
+    const marketCards: {
+        title: string;
+        value: string;
+        date: string | null | undefined;
+        time?: string | null | undefined;
+        valueClassName?: string;
+    }[] = [
         {
             title: tr(
                 "قیمت پایانی (ریال)",
@@ -220,6 +226,64 @@ export function PerformanceChart({
             ),
             date: marketData?.priceDate,
         },
+        ...(mode === "fund" ? [
+            {
+                title: tr(
+                    "NAV ابطال (ریال)",
+                    "Redemption NAV (IRR)",
+                ),
+                value: formatMarketValue(
+                    marketData?.navRedemption,
+                ),
+                date: marketData?.navDate,
+                time: marketData?.navTime,
+            },
+            {
+                title: tr(
+                    "NAV صدور (ریال)",
+                    "Subscription NAV (IRR)",
+                ),
+                value: formatMarketValue(
+                    marketData?.navSubscription,
+                ),
+                date: marketData?.navDate,
+                time: marketData?.navTime,
+            },
+            {
+                title: marketData?.priceDate &&
+                    marketData?.navDate &&
+                    marketData.priceDate !== marketData.navDate
+                    ? tr(
+                        "حباب قیمت (اختلاف تاریخ)",
+                        "Price premium (different dates)",
+                    )
+                    : tr(
+                        "حباب قیمت پایانی",
+                        "Closing price premium",
+                    ),
+                valueClassName:
+                    marketData?.navPremiumPercent == null
+                        ? ""
+                        : marketData.navPremiumPercent > 0
+                            ? "text-red-600 dark:text-red-400"
+                            : marketData.navPremiumPercent < 0
+                                ? "text-green-600 dark:text-green-400"
+                                : "",
+                value: marketData?.navPremiumPercent != null
+                    ? (
+                        marketData.navPremiumPercent > 0
+                            ? "+"
+                            : ""
+                    ) + formatMarketValue(
+                        marketData.navPremiumPercent,
+                        2,
+                    ) + "%"
+                    : "—",
+                date: marketData?.priceDate === marketData?.navDate
+                    ? marketData?.navDate
+                    : null,
+            },
+        ] : [
         {
             title: tr(
                 "سود هر سهم (EPS)",
@@ -240,6 +304,7 @@ export function PerformanceChart({
             value: formatMarketValue(marketData?.sectorPe, 2,),
             date: marketData?.valuationDate,
         },
+        ]),
     ];
 
     // =============================================
@@ -279,7 +344,11 @@ export function PerformanceChart({
 
                                 <div
                                     dir="ltr"
-                                    className="my-2 text-2xl font-bold tabular-nums"
+                                    className={`my-2 text-2xl font-bold tabular-nums ${
+                                        data?.hasLatestAccess
+                                            ? card.valueClassName ?? ""
+                                            : ""
+                                    }`}
                                 >
                                     {data?.hasLatestAccess
                                         ? card.value
@@ -288,7 +357,19 @@ export function PerformanceChart({
 
                                 <p className="text-xs text-muted-foreground">
                                     {data?.hasLatestAccess
-                                        ? formatMarketDate(card.date)
+                                        ? (
+                                            <>
+                                                {formatMarketDate(card.date)}
+                                                {card.date && card.time && (
+                                                    <span
+                                                        dir="ltr"
+                                                        className="block"
+                                                    >
+                                                        {card.time.slice(0, 8)}
+                                                    </span>
+                                                )}
+                                            </>
+                                        )
                                         : "—"}
                                 </p>
                             </div>

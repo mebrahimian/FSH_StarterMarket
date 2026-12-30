@@ -54,7 +54,7 @@ export function PerformanceHistory({
         isPersian ? fa : en;
 
     const locale = isPersian ? "fa-IR" : "en-US";
-    const isPortfolio = mode === "portfolio";
+    const isPortfolio = mode === "portfolio" || mode === "fund";
 
     const [data, setData] =
         useState<PerformanceHistoryResponse | null>(null);

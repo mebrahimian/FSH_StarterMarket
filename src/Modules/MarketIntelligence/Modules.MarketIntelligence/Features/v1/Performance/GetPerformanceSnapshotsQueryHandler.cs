@@ -24,7 +24,12 @@ public sealed class GetPerformanceSnapshotsQueryHandler(
     {
         ArgumentNullException.ThrowIfNull(query);
 
-        bool isPortfolio = string.Equals(
+        bool isFund = string.Equals(
+            query.Mode,
+            "fund",
+            StringComparison.OrdinalIgnoreCase);
+
+        bool isPortfolio = isFund || string.Equals(
             query.Mode,
             "portfolio",
             StringComparison.OrdinalIgnoreCase);
@@ -54,6 +59,7 @@ public sealed class GetPerformanceSnapshotsQueryHandler(
 
         var scope = await PerformanceAccess.GetScopeAsync(
             isPortfolio,
+            isFund,
             dbContext,
             mediator,
             latestDataAccessService,
@@ -156,8 +162,13 @@ public sealed class GetPerformanceSnapshotsQueryHandler(
 
         if (isPortfolio)
         {
+            var fundCompanyIds =
+                PerformanceAccess.FundCompanyIds(dbContext);
+
             keys = await dbContext.PortfolioPerformanceSnapshots
                 .AsNoTracking()
+                .Where(x =>
+                    fundCompanyIds.Contains(x.CompanyId) == isFund)
                 .Select(x => new SnapshotKey(
                     x.Id,
                     x.CompanyId,

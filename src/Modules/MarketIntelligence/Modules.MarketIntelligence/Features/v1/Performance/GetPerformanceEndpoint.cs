@@ -1,6 +1,7 @@
 using FSH.Framework.Shared.Identity.Authorization;
 using FSH.Modules.MarketIntelligence.Contracts.Authorization;
 using FSH.Modules.MarketIntelligence.Contracts.v1.Performance;
+using FSH.Modules.MarketIntelligence.Features.v1.UserSubscriptions;
 using Mediator;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -51,6 +52,21 @@ public static class GetPerformanceEndpoint
                         "Invalid period month. Expected yyyy/MM.");
                 }
 
+                if (string.Equals(
+                    mode,
+                    "fund",
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    var selections = await mediator.Send(
+                        new GetMySubscriptionSelectionsQuery(),
+                        cancellationToken);
+
+                    if (selections.PlanKey != "premium")
+                    {
+                        return Results.Forbid();
+                    }
+                }
+
                 var response = await mediator.Send(
                     new GetPerformanceSnapshotsQuery(
                         Mode: mode,
@@ -85,6 +101,21 @@ public static class GetPerformanceEndpoint
                         "Invalid mode or company ID.");
                 }
 
+                if (string.Equals(
+                    mode,
+                    "fund",
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    var selections = await mediator.Send(
+                        new GetMySubscriptionSelectionsQuery(),
+                        cancellationToken);
+
+                    if (selections.PlanKey != "premium")
+                    {
+                        return Results.Forbid();
+                    }
+                }
+
                 var response = await mediator.Send(
                     new GetPerformanceHistoryQuery(
                         Mode: mode,
@@ -108,5 +139,10 @@ public static class GetPerformanceEndpoint
         string.Equals(
             mode,
             "sales",
+            StringComparison.OrdinalIgnoreCase)
+        ||
+        string.Equals(
+            mode,
+            "fund",
             StringComparison.OrdinalIgnoreCase);
 }

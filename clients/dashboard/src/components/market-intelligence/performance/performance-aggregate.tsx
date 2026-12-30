@@ -25,7 +25,7 @@ export function PerformanceAggregate({
         isPersian ? fa : en;
 
     const locale = isPersian ? "fa-IR" : "en-US";
-    const isPortfolio = mode === "portfolio";
+    const isPortfolio = mode === "portfolio" || mode === "fund";
 
     function formatNumber(value: number | null) {
         if (value == null || !Number.isFinite(value)) {
@@ -86,8 +86,8 @@ export function PerformanceAggregate({
                     )}
                     {" "}
                     {tr(
-                        "شرکت قابل مقایسه",
-                        "comparable companies",
+                        mode === "fund" ? "صندوق قابل مقایسه" : "شرکت قابل مقایسه",
+                                mode === "fund" ? "comparable funds" : "comparable companies",
                     )}
                 </p>
 
@@ -140,7 +140,8 @@ export function PerformanceAggregate({
                             aggregate.resultCompanyCount,
                         )}
                         {" "}
-                        {tr("شرکت", "companies")}
+                        {tr(mode === "fund" ? "صندوق" : "شرکت",
+                                mode === "fund" ? "funds" : "companies")}
                     </p>
 
                 </div>
