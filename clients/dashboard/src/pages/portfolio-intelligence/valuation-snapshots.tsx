@@ -64,6 +64,8 @@ export default function PortfolioValuationSnapshotsPage({
     const [detailsLoadingId, setDetailsLoadingId] = useState<string | null>(null);
     const [detailsError, setDetailsError] = useState<string | null>(null);
     const detailRequestId = useRef(0);
+    const [isPortfolioSwitching, setIsPortfolioSwitching] = useState(false);
+
     const formatNumber = (
         value: number | null | undefined,
         decimals = 0,
@@ -203,10 +205,10 @@ const totalCount = data?.totalCount ?? 0;
         setSelectedReport(null);
 
         try {
-            const report = await getPortfolioByDisclosureId(
-                item.disclosureId,
-                true,
-            );
+            const report = await getPortfolioByDisclosureId(                
+                item.disclosureId,                
+                true,                
+                mode === "fund" ? item.companyId : undefined,);
 
             if (requestId !== detailRequestId.current) {
                 return;
@@ -233,6 +235,67 @@ const totalCount = data?.totalCount ?? 0;
         }
     };
     //
+    const handlePortfolioSelection = async (
+    companyId: number,
+) => {
+    if (
+        !selectedReport ||
+        isPortfolioSwitching ||
+        companyId === selectedReport.parentCompanyId
+    ) {
+        return;
+    }
+
+    const selectedPortfolio =
+        (selectedReport.relatedPortfolios ?? []).find(
+            (item) => item.companyId === companyId,
+        );
+
+    if (!selectedPortfolio) {
+        return;
+    }
+
+    const requestId = ++detailRequestId.current;
+
+    setIsPortfolioSwitching(true);
+    setDetailsError(null);
+
+    try {
+        const report = await getPortfolioByDisclosureId(
+            selectedReport.disclosureId,
+            false,
+            companyId,
+        );
+
+        if (requestId !== detailRequestId.current) {
+            return;
+        }
+
+        if (!report) {
+            setDetailsError("NOT_FOUND");
+            return;
+        }
+
+        setSelectedCompanyName(
+            selectedPortfolio.companyName,
+        );
+
+        setSelectedCompanySymbol(
+            selectedPortfolio.symbol,
+        );
+
+        setSelectedReport(report);
+    } catch {
+        if (requestId === detailRequestId.current) {
+            setDetailsError("DETAILS_ERROR");
+        }
+    } finally {
+        if (requestId === detailRequestId.current) {
+            setIsPortfolioSwitching(false);
+        }
+    }
+};
+
     useEffect(() => { if (!data) return;
 
     const changes: Record<number, "up" | "down"> = {};
@@ -280,7 +343,7 @@ const totalCount = data?.totalCount ?? 0;
     //
 
     return (
-        <div className="space-y-6 p-6" dir={direction}>
+        <div className="space-y-6 px-0 py-6" dir={direction}>
             <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-bold">
@@ -476,7 +539,13 @@ const totalCount = data?.totalCount ?? 0;
                                      </span>
 );
                                 return (
-                                    <tr key={item.companyId} className="border-b hover:bg-muted/30">
+                                    <tr  key={item.companyId}                                    
+                                         className={                                          
+                                           !item.isLocked &&                                         
+                                           formatCalculatedAt(item.calculatedAt).slice(0, 10) !==                                            
+                                             item.currentSharePriceTradeDate?.replace(/\d/g, d => Number(d).toLocaleString(locale))                                             
+                                                ? "border-b bg-red-50 hover:bg-red-50"                                                
+                                                : "border-b hover:bg-muted/30"}>
                                         <td className="p-3">
                                             <div className="flex items-center gap-1.5 font-semibold">
                                                {item.isLocked && (
@@ -496,7 +565,8 @@ const totalCount = data?.totalCount ?? 0;
                                         </td>
                                        <td className={[                                       
                                           "p-3 tabular-nums",                                          
-                                          "transition-colors duration-700 ease-out",                                          
+                                          "transition-colors ease-out",                                          
+                                          portfolioChanges[item.companyId] ? "duration-700" : "duration-[3000ms]",                                          
                                           "motion-reduce:transition-none",
                                           !item.isLocked && portfolioChanges[item.companyId] === "up"                                          
                                              ? "bg-emerald-500/20"                                             
@@ -523,7 +593,8 @@ const totalCount = data?.totalCount ?? 0;
                                                : formatNumber(item.currentPortfolioValuePerShare)}
                                         </td>
                                         <td className={["p-3 tabular-nums",                                        
-                                                        "transition-colors duration-700 ease-out",
+                                                        "transition-colors ease-out",
+                                                        portfolioChanges[item.companyId] ? "duration-700" : "duration-[3000ms]",
                                                         "motion-reduce:transition-none",
                                                         !item.isLocked && priceChanges[item.companyId] === "up"
                                                             ? "bg-emerald-500/20"
@@ -666,12 +737,17 @@ const totalCount = data?.totalCount ?? 0;
                 report={selectedReport}
                 parentCompanyName={selectedCompanyName}
                 parentCompanySymbol={selectedCompanySymbol}
+                isPortfolioSwitching={isPortfolioSwitching}
+                onSelectPortfolio={(companyId) =>
+                    void handlePortfolioSelection(companyId)
+                }
                 onClose={() => {
                     detailRequestId.current += 1;
                     setSelectedReport(null);
                     setDetailsLoadingId(null);
+                    setIsPortfolioSwitching(false);
                 }}
-            />
+             />
         </div>
     );
 }

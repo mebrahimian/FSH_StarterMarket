@@ -1,4 +1,4 @@
-﻿
+
 using Microsoft.Extensions.Options;
 using FSH.Modules.MarketIntelligence.Services.Tsetmc;
 using System.Globalization;
@@ -177,6 +177,27 @@ public sealed class TsetmcPriceReader(HttpClient httpClient, IOptions<TsetmcOpti
             return null;
         }
     }
+    internal async Task<EtfNavDto?> GetEtfNavAsync(
+        string insCode,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(insCode);
+
+        string url =
+            $"{_options.BaseUrl.TrimEnd('/')}/" +
+            $"{_options.EtfNavPath.Trim('/')}/" +
+            Uri.EscapeDataString(insCode);
+
+        EtfNavResponse? response =
+            await httpClient
+                .GetFromJsonAsync<EtfNavResponse>(
+                    url,
+                    cancellationToken)
+                .ConfigureAwait(false);
+
+        return response?.Item;
+    }
+
     internal async Task<MarketOverviewDto?>
     GetMarketOverviewAsync(
         CancellationToken cancellationToken)

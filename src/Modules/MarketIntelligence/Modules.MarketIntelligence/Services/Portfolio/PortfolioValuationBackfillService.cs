@@ -75,27 +75,92 @@ public sealed class PortfolioValuationBackfillService(
             .Select(p => p.ParentCompanyId)
             .Distinct()
             .ToListAsync(cancellationToken);
-
-        var disclosuresByTracingNo =
-            await dbContext.Disclosures
+        var multiNavMetadata = await dbContext
+            .InvestmentPortfolioReportMetadata
             .AsNoTracking()
             .Where(x =>
-              (x.Let == 58 || (x.Let == null &&
-                               x.CompanyId.HasValue &&
-                               fundCompanyIds.Contains(x.CompanyId.Value))) &&
-              (!x.CompanyId.HasValue || eligibleCompanyIds.Contains(x.CompanyId.Value)))
+                 x.SourceType == PortfolioSourceType.FundPortfolio &&
+                 x.MetaTableId > 0 &&
+                 x.MetaTableCode > 0 &&
+                 fundCompanyIds.Contains((int?)x.MetaTableId ?? 0))
             .Select(x => new
-            {
-                x.TracingNo,
-                x.PreviousVersionTracingNo,
-                x.CompanyId,
-                x.PublishDateTime,
-                x.Title
-            })
-            .ToDictionaryAsync(
-                x => x.TracingNo,
-                cancellationToken);
+                {
+                   x.DisclosureId,
+                   x.TracingNo,
+                   x.PeriodEndToDate,
+                   OwnerId = (int?)x.MetaTableId ?? 0,
+                   IssuerId = (int?)x.MetaTableCode ?? 0
+                })
+            .ToListAsync(cancellationToken);
 
+        var multiNavByTracingNo = multiNavMetadata
+            .ToLookup(x => x.TracingNo);
+
+        var fundIssuerIds = fundCompanyIds
+            .Concat(multiNavMetadata.Select(x => x.IssuerId))
+            .Distinct()
+            .ToList();
+        var disclosuresByTracingNo =
+    await dbContext.Disclosures
+        .AsNoTracking()
+        .Where(x =>
+            (x.Let == 58 &&
+                (!x.CompanyId.HasValue ||
+                 eligibleCompanyIds.Contains(x.CompanyId.Value)))
+            ||
+            (x.Let == null &&
+             x.CompanyId.HasValue &&
+             fundIssuerIds.Contains(x.CompanyId.Value)))
+        .Select(x => new
+        {
+            x.Id,
+            x.TracingNo,
+            x.PreviousVersionTracingNo,
+            x.CompanyId,
+            x.PublishDateTime,
+            x.Title
+        })
+        .ToDictionaryAsync(
+            x => x.TracingNo,
+            cancellationToken);
+        if (companyId == 1860)
+        {
+            Console.WriteLine(
+                $"MULTINAV: FundIds={string.Join(",", fundCompanyIds)}");
+
+            Console.WriteLine(
+                $"MULTINAV: IssuerIds={string.Join(",", fundIssuerIds)}");
+
+            Console.WriteLine(
+                $"MULTINAV: MetadataCount={multiNavMetadata.Count}");
+
+            foreach (var r in availableRevisions)
+            {
+                bool found = disclosuresByTracingNo.TryGetValue(
+                    r.TracingNo, out var d);
+
+                Console.WriteLine(
+                    $"MULTINAV: Owner={r.CompanyId}, " +
+                    $"TracingNo={r.TracingNo}, " +
+                    $"Period=[{r.PeriodEndDate}], " +
+                    $"DisclosureFound={found}, " +
+                    $"Issuer={d?.CompanyId}, " +
+                    $"Published={d?.PublishDateTime}, " +
+                    $"Previous={d?.PreviousVersionTracingNo}");
+
+                foreach (var m in multiNavByTracingNo[r.TracingNo])
+                {
+                    Console.WriteLine(
+                        $"MULTINAV: MetadataOwner={m.OwnerId}, " +
+                        $"MetadataIssuer={m.IssuerId}, " +
+                        $"MetadataPeriod=[{m.PeriodEndToDate}], " +
+                        $"IdMatch={m.DisclosureId == d?.Id}, " +
+                        $"OwnerMatch={m.OwnerId == r.CompanyId}, " +
+                        $"IssuerMatch={m.IssuerId == d?.CompanyId}, " +
+                        $"PeriodMatch={m.PeriodEndToDate == r.PeriodEndDate}");
+                }
+            }
+        }
         DateTime? GetFirstPublication(
             PortfolioValuationReportRef report)
         {
@@ -104,7 +169,7 @@ public sealed class PortfolioValuationBackfillService(
             HashSet<long> visited = [];
 
             DateTime? newerPublication = null;
-
+            int? sharedIssuerId = null;
             while (true)
             {
                 if (!visited.Add(tracingNo))
@@ -119,8 +184,30 @@ public sealed class PortfolioValuationBackfillService(
                     return null;
                 }
 
-                if (disclosure.CompanyId.HasValue &&
-                    disclosure.CompanyId.Value != report.CompanyId)
+                if (tracingNo == report.TracingNo &&
+    disclosure.CompanyId.HasValue &&
+    disclosure.CompanyId.Value != report.CompanyId)
+                {
+                    sharedIssuerId = disclosure.CompanyId.Value;
+                }
+
+                if (sharedIssuerId.HasValue)
+                {
+                    bool validMultiNavOwner =
+                        disclosure.CompanyId == sharedIssuerId &&
+                        multiNavByTracingNo[tracingNo].Any(x =>
+                            x.DisclosureId == disclosure.Id &&
+                            x.OwnerId == report.CompanyId &&
+                            x.IssuerId == sharedIssuerId.Value &&
+                            x.PeriodEndToDate == report.PeriodEndDate);
+
+                    if (!validMultiNavOwner)
+                    {
+                        return null;
+                    }
+                }
+                else if (disclosure.CompanyId.HasValue &&
+                         disclosure.CompanyId.Value != report.CompanyId)
                 {
                     return null;
                 }

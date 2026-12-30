@@ -1,12 +1,17 @@
-﻿using FSH.Modules.MarketIntelligence.Services.Calculations;
-using FSH.Modules.MarketIntelligence.Domain.Enums;
 using FSH.Modules.MarketIntelligence.Contracts.v1.PortfolioViewer;
 using FSH.Modules.MarketIntelligence.Data;
+using FSH.Modules.MarketIntelligence.Domain.Enums;
+using FSH.Modules.MarketIntelligence.Features.v1.PortfolioViewer;
+using FSH.Modules.MarketIntelligence.Features.v1.UserSubscriptions;
+using FSH.Modules.MarketIntelligence.Services.Calculations;
 using FSH.Modules.MarketIntelligence.Services.MarketData;
+using FSH.Modules.MarketIntelligence.Services.Portfolio;
 using Mediator;
+using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using FSH.Modules.MarketIntelligence.Services.Portfolio;
+
+
 
 namespace Modules.MarketIntelligence.Features.v1.PortfolioViewer;
 
@@ -15,6 +20,7 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
     DailyPriceMarketPriceProvider marketPriceProvider,
     PortfolioValuationSnapshotService snapshotService,
     CalculationChangeService calculationChangeService,
+    IMediator mediator,
     ILogger<GetPortfolioByDisclosureIdQueryHandler> logger) : IQueryHandler<
         GetPortfolioByDisclosureIdQuery,
         PortfolioReportDto?>
@@ -41,6 +47,44 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
 
+        if (query.CompanyId.HasValue)
+        {
+            positions = positions
+                .Where(x => x.ParentCompanyId == query.CompanyId.Value)
+                .ToList();
+
+            if (positions.Count == 0)
+            {
+                return null;
+            }
+        }
+        else if (positions.Count > 0)
+        {
+            int[] ownerIds = positions
+                .Select(x => x.ParentCompanyId)
+                .Distinct()
+                .ToArray();
+
+            if (ownerIds.Length > 1)
+            {
+                int? publisherCompanyId = await dbContext.Disclosures
+                    .AsNoTracking()
+                    .Where(x => x.Id == query.DisclosureId)
+                    .Select(x => x.CompanyId)
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (!publisherCompanyId.HasValue ||
+                    !ownerIds.Contains(publisherCompanyId.Value))
+                {
+                    return null;
+                }
+
+                positions = positions
+                    .Where(x =>
+                        x.ParentCompanyId == publisherCompanyId.Value)
+                    .ToList();
+            }
+        }
         if (positions.Count == 0)
         {
             // The requested disclosure may have been superseded
@@ -85,7 +129,9 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
 
             return await Handle(
                 new GetPortfolioByDisclosureIdQuery(
-                    latestDisclosureId.Value),
+                    latestDisclosureId.Value,
+                    OpenLatestForCompany: false,
+                    CompanyId: requestedCompanyId.Value),
                 cancellationToken);
         }
         logger.LogInformation("Portfolio handler started");
@@ -94,6 +140,19 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
         int parentCompanyId = firstPosition.ParentCompanyId;
         string periodEndDate = firstPosition.PeriodEndDate;
         var sourceType = firstPosition.SourceType;
+
+        if (sourceType == PortfolioSourceType.FundPortfolio)
+        {
+            var selections = await mediator.Send(
+                new GetMySubscriptionSelectionsQuery(),
+                cancellationToken);
+
+            if (selections.PlanKey != "premium")
+            {
+                throw new FundPortfolioAccessDeniedException();
+            }
+        }
+
         var auditStatus = firstPosition.AuditStatus;
         var liveSourceType = sourceType == PortfolioSourceType.FundPortfolio
             ? PortfolioSourceType.FundPortfolio
@@ -137,12 +196,56 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
         {
             return await Handle(
                 new GetPortfolioByDisclosureIdQuery(
-                    latestReport.DisclosureId),
+                    latestReport.DisclosureId,
+                    OpenLatestForCompany: false,
+                    CompanyId: parentCompanyId),
                 cancellationToken);
         }
         bool isLatestPortfolio = latestReport is not null &&
-                                 latestReport.DisclosureId == query.DisclosureId; 
+                                 latestReport.DisclosureId == query.DisclosureId;
+        IReadOnlyList<RelatedPortfolioDto> relatedPortfolios = [];
 
+        if (sourceType == PortfolioSourceType.FundPortfolio)
+        {
+            int? relatedPublisherId = await dbContext.Disclosures
+                .AsNoTracking()
+                .Where(x => x.Id == query.DisclosureId)
+                .Select(x => x.CompanyId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (relatedPublisherId.HasValue)
+            {
+                var relatedOwners = await dbContext.CompanyMaster
+                    .AsNoTracking()
+                    .Where(company =>
+                        dbContext.InvestmentPortfolioReportMetadata
+                            .Any(metadata =>
+                                metadata.DisclosureId == query.DisclosureId &&
+                                metadata.SourceType == sourceType &&
+                                metadata.MetaTableId == company.CompanyId &&
+                                metadata.MetaTableCode == relatedPublisherId.Value) &&
+                        dbContext.InvestmentPortfolioPositions
+                            .Any(position =>
+                                position.DisclosureId == query.DisclosureId &&
+                                position.SourceType == sourceType &&
+                                position.PeriodEndDate == periodEndDate &&
+                                position.ParentCompanyId == company.CompanyId))
+                    .OrderBy(company =>
+                        company.CompanyId == relatedPublisherId.Value ? 0 : 1)
+                    .ThenBy(company => company.Symbol)
+                    .Select(company => new RelatedPortfolioDto(
+                        company.CompanyId,
+                        company.Symbol ?? string.Empty,
+                        company.CompanyName))
+                    .ToListAsync(cancellationToken);
+
+                if (relatedOwners.Count > 1 &&
+                    relatedOwners.Any(x => x.CompanyId == parentCompanyId))
+                {
+                    relatedPortfolios = relatedOwners;
+                }
+            }
+        }
         var strategy = dbContext.Database.CreateExecutionStrategy();
 
         return await strategy.ExecuteAsync(async () =>
@@ -179,9 +282,25 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
             }
 
             decimal? registeredCapital;
+            long? currentShareOrUnitCount = null;
 
             if (isLatestPortfolio)
             {
+                bool useIssuedUnitsForValuation = positions.Any(p =>
+                    p.SourceType == PortfolioSourceType.FundPortfolio);
+
+                currentShareOrUnitCount = await dbContext.Database
+                    .SqlQuery<long?>($"""
+                        SELECT CASE
+                            WHEN {useIssuedUnitsForValuation} = 1
+                                THEN EtfIssuedUnits
+                            ELSE TotalShares
+                        END AS [Value]
+                        FROM marketintelligence.CompanyProfileView
+                        WHERE CompanyId = {parentCompanyId}
+                        """)
+                    .FirstOrDefaultAsync(cancellationToken);
+
                 registeredCapital = await dbContext.Database
                     .SqlQuery<decimal?>($"""
                          SELECT RegisteredCapitalMillionRial AS [Value]
@@ -192,12 +311,46 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
             }
             else
             {
-                registeredCapital = await dbContext
+                var metadataQuery = dbContext
                     .InvestmentPortfolioReportMetadata
                     .AsNoTracking()
                     .Where(x =>
-                        x.DisclosureId == query.DisclosureId &&
-                        x.RegisteredCapital.HasValue)
+                        x.DisclosureId == query.DisclosureId);
+
+                if (sourceType == PortfolioSourceType.FundPortfolio)
+                {
+                    metadataQuery = metadataQuery
+                        .Where(x => x.SourceType == sourceType);
+
+                    int? historicalPublisherId = await dbContext.Disclosures
+                        .AsNoTracking()
+                        .Where(x => x.Id == query.DisclosureId)
+                        .Select(x => x.CompanyId)
+                        .FirstOrDefaultAsync(cancellationToken);
+
+                    bool hasOwnerMetadata = await metadataQuery
+                        .AnyAsync(x =>
+                            x.MetaTableId > 0 &&
+                            x.MetaTableCode > 0,
+                            cancellationToken);
+
+                    if (hasOwnerMetadata)
+                    {
+                        metadataQuery = metadataQuery.Where(x =>
+                            x.MetaTableId == parentCompanyId &&
+                            x.MetaTableCode == historicalPublisherId);
+                    }
+                    else
+                    {
+                        metadataQuery = metadataQuery.Where(x =>
+                            x.MetaTableId == 0 &&
+                            x.MetaTableCode == 0 &&
+                            historicalPublisherId == parentCompanyId);
+                    }
+                }
+
+                registeredCapital = await metadataQuery
+                    .Where(x => x.RegisteredCapital.HasValue)
                     .Select(x => x.RegisteredCapital)
                     .FirstOrDefaultAsync(cancellationToken);
             }
@@ -417,7 +570,9 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
                 parentCompanyId,
                 positions,
                 registeredCapital,
-                currentPrices)
+                currentPrices,
+                useCurrentShareOrUnitCount: true,
+                currentShareOrUnitCount: currentShareOrUnitCount)
             : null;
 
         decimal? currentListedValue = aggregate?.ListedValue;
@@ -510,6 +665,7 @@ public sealed class GetPortfolioByDisclosureIdQueryHandler(
                   rows)
         {
             IsLatestPortfolio = isLatestPortfolio,
+            RelatedPortfolios = relatedPortfolios,
             CurrentListedValue = currentListedValue,
             CurrentPortfolioValue = currentPortfolioValue,
             RegisteredCapital = registeredCapital,

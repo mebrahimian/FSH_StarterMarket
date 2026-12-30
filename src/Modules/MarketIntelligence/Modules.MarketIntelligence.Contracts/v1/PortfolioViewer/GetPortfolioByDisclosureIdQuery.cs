@@ -5,9 +5,9 @@ namespace FSH.Modules.MarketIntelligence.Contracts.v1.PortfolioViewer;
 
 public sealed record GetPortfolioByDisclosureIdQuery(
     Guid DisclosureId,
-    bool OpenLatestForCompany = false)
+    bool OpenLatestForCompany = false,
+    int? CompanyId = null)
     : IQuery<PortfolioReportDto?>;
-
 public sealed record PortfolioReportDto(
     Guid DisclosureId,
     long TracingNo,
@@ -24,7 +24,8 @@ public sealed record PortfolioReportDto(
     IReadOnlyList<PortfolioPositionDto> Positions)
 {
     public bool IsLatestPortfolio { get; init; }
-
+    public IReadOnlyList<RelatedPortfolioDto> RelatedPortfolios
+    { get; init; } = [];
     public decimal? CurrentListedValue { get; init; }
 
     public decimal? CurrentPortfolioValue { get; init; }
@@ -77,3 +78,7 @@ public sealed record PortfolioNavigationTargetDto(
     byte AuditStatus,
     Guid DisclosureId,
     string PeriodEndDate);
+public sealed record RelatedPortfolioDto(
+    int CompanyId,
+    string Symbol,
+    string CompanyName);

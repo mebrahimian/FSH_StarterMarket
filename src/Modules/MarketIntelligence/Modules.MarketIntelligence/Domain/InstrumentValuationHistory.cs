@@ -1,4 +1,4 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using FSH.Framework.Core.Domain;
 
 namespace FSH.Modules.MarketIntelligence.Domain;
@@ -61,6 +61,44 @@ public sealed class InstrumentValuationHistory :
     public decimal? SectorPE { get; private set; }
     public decimal? PSR { get; private set; }
     public decimal? SalesPerShare { get; private set; }
+    public decimal? NavRedemption { get; private set; }
+
+    public decimal? NavSubscription { get; private set; }
+
+    public TimeOnly? NavTime { get; private set; }
+
+    public long? EtfIssuedUnits { get; private set; }
+
+    public void UpdateEtfNav(
+        decimal navRedemption,
+        decimal navSubscription,
+        TimeOnly navTime)
+    {
+        if (navRedemption <= 0m ||
+            navSubscription <= 0m)
+        {
+            return;
+        }
+
+        if (NavTime.HasValue &&
+            navTime <= NavTime.Value)
+        {
+            return;
+        }
+
+        NavRedemption = navRedemption;
+        NavSubscription = navSubscription;
+        NavTime = navTime;
+    }
+
+    public void UpdateEtfIssuedUnits(long issuedUnits)
+    {
+        if (issuedUnits > 0)
+        {
+            EtfIssuedUnits = issuedUnits;
+        }
+    }
+
     public void UpdateMarketWatch(
     decimal? eps,
     decimal? pe)

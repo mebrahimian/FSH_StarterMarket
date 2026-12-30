@@ -6,6 +6,7 @@ import { PortfolioNetwork } from "@/components/market-intelligence/portfolio-net
 import {
     useRef,
     useState,
+    type ReactNode,
     type PointerEvent as ReactPointerEvent,
     Fragment
 } from "react";
@@ -30,17 +31,21 @@ type PortfolioReportDialogProps = {
     onPrevious?: () => void;
     onNext?: () => void;
     onNavigate?: (disclosureId: string) => void;
+    onSelectPortfolio?: (companyId: number) => void;
+    isPortfolioSwitching?: boolean;
 };
 
 export function PortfolioReportDialog({
     open,
     report,
     onClose,
-    parentCompanyName,
-    parentCompanySymbol,
+    parentCompanyName: initialParentCompanyName,
+    parentCompanySymbol: initialParentCompanySymbol,
     onPrevious,
     onNext,
     onNavigate,
+    onSelectPortfolio,
+    isPortfolioSwitching = false,
 }: PortfolioReportDialogProps) {
     const { t: tMarket, i18n } = useTranslation("marketIntelligence");
 
@@ -146,6 +151,20 @@ export function PortfolioReportDialog({
     if (!open || !report) {
         return null;
     }
+    const relatedPortfolios =
+    report.relatedPortfolios ?? [];
+
+    const selectedPortfolio =
+    relatedPortfolios.find(
+        (item) => item.companyId === report.parentCompanyId,
+    );
+
+    const parentCompanyName =
+    selectedPortfolio?.companyName ?? initialParentCompanyName;
+
+    const parentCompanySymbol =
+    selectedPortfolio?.symbol ?? initialParentCompanySymbol;
+
     const monthlyTarget =
         report.navigationTargets.find(
             (target) =>
@@ -288,6 +307,32 @@ const financialTarget =
                 financialUnauditedTarget ??
                 financialAuditedTarget
             );
+
+    const portfolioSelector =
+    relatedPortfolios.length > 1 && onSelectPortfolio ? (
+        <select
+            aria-label={isFa ? "انتخاب صندوق" : "Select fund"}
+            value={report.parentCompanyId}
+            disabled={isPortfolioSwitching}
+            onChange={(event) => {
+                const companyId = Number(event.target.value);
+
+                if (companyId !== report.parentCompanyId) {
+                    onSelectPortfolio(companyId);
+                }
+            }}
+            className="self-stretch w-[160px] cursor-pointer rounded-xl border-0 bg-emerald-500 px-3 text-sm font-bold text-white outline-none hover:bg-emerald-600 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:opacity-50"
+        >
+            {relatedPortfolios.map((item) => (
+                <option
+                    key={item.companyId}
+                    value={item.companyId}
+                >
+                    {item.symbol}
+                </option>
+            ))}
+        </select>
+    ) : null;
     return (
         <div
             dir={i18n.dir()}
@@ -534,69 +579,69 @@ const financialTarget =
                         </div>
                     )}
 
-                    <div
-    onPointerDown={(event) => event.stopPropagation()}
-    className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-sky-500/25 bg-[var(--color-background)] p-1 shadow-sm dark:border-sky-400/30"
->
-    <button
-        type="button"
-        aria-pressed={!showGraph}
-        onClick={() => setGraphDisclosureId(null)}
-        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 ${
-            !showGraph
-                ? "border-sky-400 bg-gradient-to-br from-sky-500 to-blue-700 text-white shadow-[0_3px_10px_rgba(14,165,233,0.35)]"
-                : "border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300"
-        }`}
-    >
-        <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.7}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-            className="size-[17px] shrink-0"
-        >
-            <rect x="3" y="4" width="18" height="16" rx="2" />
-            <path d="M3 9h18M3 14.5h18M10 9v11" />
-        </svg>
+                    <div                    
+                         onPointerDown={(event) => event.stopPropagation()}                         
+                         className="inline-flex shrink-0 items-center gap-1 rounded-xl 
+                                    border border-sky-500/25 bg-[var(--color-background)] p-1 
+                                    shadow-sm dark:border-sky-400/30">
+                         <button
+                             type="button"
+                             aria-pressed={!showGraph}
+                             onClick={() => setGraphDisclosureId(null)}
+                             className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 ${
+                                 !showGraph
+                                     ? "border-sky-400 bg-gradient-to-br from-sky-500 to-blue-700 text-white shadow-[0_3px_10px_rgba(14,165,233,0.35)]"
+                                     : "border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300"
+                             }`}
+                         >
+                             <svg
+                                 viewBox="0 0 24 24"
+                                 fill="none"
+                                 stroke="currentColor"
+                                 strokeWidth={1.7}
+                                 strokeLinecap="round"
+                                 strokeLinejoin="round"
+                                 aria-hidden="true"
+                                 className="size-[17px] shrink-0"
+                             >
+                                 <rect x="3" y="4" width="18" height="16" rx="2" />
+                                 <path d="M3 9h18M3 14.5h18M10 9v11" />
+                             </svg>
 
-        {tMarket("portfolioViewer.tabs.tableView", {
-            defaultValue: isFa ? "نمایش جدولی" : "Table view",
-        })}
-    </button>
+                             {tMarket("portfolioViewer.tabs.tableView", {
+                                 defaultValue: isFa ? "نمایش جدولی" : "Table view",
+                             })}
+                         </button>
 
-    <button
-        type="button"
-        aria-pressed={showGraph}
-        disabled={!canShowGraph}
-        onClick={() => setGraphDisclosureId(report.disclosureId)}
-        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-all duration-200 enabled:hover:-translate-y-0.5 enabled:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-40 ${
-            showGraph
-                ? "border-violet-400 bg-gradient-to-br from-violet-500 via-indigo-600 to-purple-700 text-white shadow-[0_3px_12px_rgba(139,92,246,0.45)]"
-                : canShowGraph
-                    ? "border-violet-300 bg-gradient-to-br from-violet-50 to-fuchsia-100 text-violet-800 shadow-[0_2px_8px_rgba(139,92,246,0.18)] hover:from-violet-100 hover:to-fuchsia-200 dark:border-violet-400/40 dark:from-violet-950 dark:to-indigo-950 dark:text-violet-200"
-                    : "border-transparent bg-[var(--color-muted)] text-[var(--color-muted-foreground)]"
-        }`}
-    >
-        <svg
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-            className="size-[19px] shrink-0"
-        >
-            <circle cx="8" cy="8" r="5" fill="currentColor" />
-            <circle cx="17.5" cy="6" r="3" fill="currentColor" opacity="0.65" />
-            <circle cx="17" cy="16" r="4.5" fill="currentColor" opacity="0.85" />
-            <circle cx="6" cy="18" r="2.5" fill="currentColor" opacity="0.65" />
-        </svg>
+                         <button
+                             type="button"
+                             aria-pressed={showGraph}
+                             disabled={!canShowGraph}
+                             onClick={() => setGraphDisclosureId(report.disclosureId)}
+                             className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-all duration-200 enabled:hover:-translate-y-0.5 enabled:active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-40 ${
+                                 showGraph
+                                     ? "border-violet-400 bg-gradient-to-br from-violet-500 via-indigo-600 to-purple-700 text-white shadow-[0_3px_12px_rgba(139,92,246,0.45)]"
+                                     : canShowGraph
+                                         ? "border-violet-300 bg-gradient-to-br from-violet-50 to-fuchsia-100 text-violet-800 shadow-[0_2px_8px_rgba(139,92,246,0.18)] hover:from-violet-100 hover:to-fuchsia-200 dark:border-violet-400/40 dark:from-violet-950 dark:to-indigo-950 dark:text-violet-200"
+                                         : "border-transparent bg-[var(--color-muted)] text-[var(--color-muted-foreground)]"
+                             }`}
+                         >
+                             <svg
+                                 viewBox="0 0 24 24"
+                                 aria-hidden="true"
+                                 className="size-[19px] shrink-0"
+                             >
+                                 <circle cx="8" cy="8" r="5" fill="currentColor" />
+                                 <circle cx="17.5" cy="6" r="3" fill="currentColor" opacity="0.65" />
+                                 <circle cx="17" cy="16" r="4.5" fill="currentColor" opacity="0.85" />
+                                 <circle cx="6" cy="18" r="2.5" fill="currentColor" opacity="0.65" />
+                             </svg>
 
-        {tMarket("portfolioViewer.tabs.graphView", {
-            defaultValue: isFa ? "نمایش گرافیکی" : "Graphical view",
-        })}
-    </button>
-</div>
-
+                             {tMarket("portfolioViewer.tabs.graphView", {
+                                 defaultValue: isFa ? "نمایش گرافیکی" : "Graphical view",
+                             })}
+                         </button>
+                    </div>
                     <button
                         type="button"
                         onPointerDown={(event) =>
@@ -665,18 +710,18 @@ const financialTarget =
                 {report.isLatestPortfolio && (
                     <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                         <SummaryCard
-    label={tMarket("portfolioViewer.summary.currentPortfolioValue")}
-    value={report.currentPortfolioValue}
-    locale={numberLocale}
-    changePercent={
-        report.currentPortfolioValue != null &&
-        totalReportedPortfolioValue > 0
-            ? (
-                report.currentPortfolioValue /
-                totalReportedPortfolioValue - 1
-              ) * 100
-            : null
-    }
+                        label={tMarket("portfolioViewer.summary.currentPortfolioValue")}
+                        value={report.currentPortfolioValue}
+                        locale={numberLocale}
+                        changePercent={
+                            report.currentPortfolioValue != null &&
+                            totalReportedPortfolioValue > 0
+                                ? (
+                                    report.currentPortfolioValue /
+                                    totalReportedPortfolioValue - 1
+                                  ) * 100
+                                : null
+                        }
 />
 
                         <SummaryCard
@@ -717,7 +762,6 @@ const financialTarget =
                             })}
                         </p>
                     )}
-
                 {showGraph ? (
                     <div className="space-y-2">
                         {networkQuery.isError ? (
@@ -831,8 +875,10 @@ const financialTarget =
                                                         ),
                                                 },
                                             )}
-                                            isListed
+                                                isListed                                                
+                                                actions={portfolioSelector}                                                
                                         />
+                                        
 
                                         {listedPositions.map(
                                             (position) => (
@@ -960,10 +1006,12 @@ function PortfolioGroupHeader({
     title,
     countLabel,
     isListed,
+    actions,
 }: {
     title: string;
     countLabel: string;
     isListed: boolean;
+    actions?: ReactNode;
 }) {
     return (
         <tr>
@@ -971,20 +1019,27 @@ function PortfolioGroupHeader({
                 colSpan={9}
                 className={
                     isListed
-                        ? "border-y border-emerald-500/20 bg-emerald-500/10 px-3 py-2.5 text-start font-semibold text-emerald-700 dark:text-emerald-300"
-                        : "border-y border-amber-500/20 bg-amber-500/10 px-3 py-2.5 text-start font-semibold text-amber-700 dark:text-amber-300"
+                        ? "relative border-y border-emerald-500/20 bg-emerald-500/10 px-3 py-2.5 text-start font-semibold text-emerald-700 dark:text-emerald-300"
+                        : "relative border-y border-amber-500/20 bg-amber-500/10 px-3 py-2.5 text-start font-semibold text-amber-700 dark:text-amber-300"
                 }
             >
-                {title}
+                <div className={actions ? "pe-[140px]" : ""}>
+                    {title}
 
-                <span className="ms-2 text-xs font-normal opacity-70">
-                    {countLabel}
-                </span>
+                    <span className="ms-2 text-xs font-normal opacity-70">
+                        {countLabel}
+                    </span>
+                </div>
+
+                {actions && (
+                    <div className="absolute inset-y-0 end-0 flex items-stretch">
+                        {actions}
+                    </div>
+                )}
             </td>
         </tr>
     );
 }
-
 function PortfolioRow({
     position,
     locale,

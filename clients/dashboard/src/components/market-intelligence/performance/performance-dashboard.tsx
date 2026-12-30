@@ -1,3 +1,5 @@
+import { Info } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { PerformanceAnalysis } from "./performance-analysis";
 import type { PerformanceSnapshot } from "@/api/market-intelligence";
 import { useEffect, useState } from "react";
@@ -7,6 +9,7 @@ import { PerformanceAggregate } from "./performance-aggregate";
 import {
     getPerformanceSnapshots,
     getIndustries,
+    getMySubscriptionSelections,
     type IndustryReference,
     type PerformanceMode,
     type PerformanceResponse,
@@ -51,7 +54,10 @@ export function PerformanceDashboard({
 function PerformanceDashboardContent({
     mode,
 }: PerformanceDashboardProps) {
-    const { t, i18n } = useTranslation("navigation");
+    const { t, i18n } = useTranslation([
+    "navigation",
+    "marketIntelligence",
+]);
 
     const isPersian = (
         i18n.resolvedLanguage ?? i18n.language
@@ -63,7 +69,33 @@ function PerformanceDashboardContent({
     const locale = isPersian ? "fa-IR" : "en-US";
 
     const isPortfolio = mode === "portfolio";
+    const { data: selections } = useQuery({
+    queryKey: [
+        "market-intelligence",
+        "subscription",
+        "me",
+        "selections",
+    ],
+    queryFn: getMySubscriptionSelections,
+    enabled: isPortfolio,
+});
 
+const defaultSymbols =
+    selections?.defaultPortfolioValuationCompanyIds
+        ?.map(x => `«${x.symbol}»`)
+        .join(isPersian ? "، " : ", ") ?? "";
+
+const accessMessage = t(
+    isPortfolio
+        ? defaultSymbols
+            ? "performanceAccess.portfolio"
+            : "performanceAccess.portfolioFallback"
+        : "performanceAccess.sales",
+    {
+        ns: "marketIntelligence",
+        symbols: defaultSymbols,
+    },
+);
     const title = isPortfolio
         ? t("items.portfolioPerformance")
         : t("items.salesPerformance");
@@ -463,22 +495,41 @@ const industryGroups =
         >
             {/* Page header */}
 
-            <div className="space-y-2">
-                <h1 className="text-2xl font-bold">
-                    {title}
-                </h1>
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="min-w-0 flex-1 space-y-2">            
+                   <h1 className="text-2xl font-bold">
+                       {title}
+                   </h1>
+                   <p className="text-sm text-muted-foreground">
+                        {isPortfolio
+                            ? tr(
+                                "تحلیل تغییرات تاریخی ارزش پرتفوی شرکت‌ها از سال ۱۳۹۹",
+                                "Historical portfolio value analysis since 1399",
+                            )
+                            : tr(
+                                "تحلیل روند فروش و عملکرد تاریخی شرکت‌ها از سال ۱۳۹۹",
+                                "Historical sales performance analysis since 1399",
+                            )}
+                    </p>
+                </div>
+                <div className="flex items-start gap-2 rounded-lg border border-sky-500/20 bg-sky-500/5 px-3 py-2 lg:w-[55%]">
+                    <Info
+                        className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400"
+                        aria-hidden="true"
+                    />
 
-                <p className="text-sm text-muted-foreground">
-                    {isPortfolio
-                        ? tr(
-                            "تحلیل تغییرات تاریخی ارزش پرتفوی شرکت‌ها از سال ۱۳۹۹",
-                            "Historical portfolio value analysis since 1399",
-                        )
-                        : tr(
-                            "تحلیل روند فروش و عملکرد تاریخی شرکت‌ها از سال ۱۳۹۹",
-                            "Historical sales performance analysis since 1399",
-                        )}
-                </p>
+                    <div className="space-y-1">
+                        <div className="text-xs font-semibold text-sky-700 dark:text-sky-300">
+                            {t("performanceAccess.title", {
+                                ns: "marketIntelligence",
+                            })}
+                        </div>
+
+                        <p className="text-xs leading-5 text-muted-foreground">
+                            {accessMessage}
+                        </p>
+                    </div>
+                </div>
             </div>
 
             {/* Search and controls */}

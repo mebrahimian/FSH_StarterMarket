@@ -1,4 +1,4 @@
-﻿using FSH.Modules.MarketIntelligence.Domain;
+using FSH.Modules.MarketIntelligence.Domain;
 using FSH.Modules.MarketIntelligence.Services.MarketData;
 using FSH.Modules.MarketIntelligence.Domain.Enums;
 
@@ -22,7 +22,9 @@ public static class PortfolioValuationAggregator
         int companyId,
         IReadOnlyCollection<InvestmentPortfolioPosition> positions,
         decimal? registeredCapital,
-        IReadOnlyDictionary<int, MarketPriceSnapshot> prices)
+        IReadOnlyDictionary<int, MarketPriceSnapshot> prices,
+        bool useCurrentShareOrUnitCount,
+        long? currentShareOrUnitCount)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(companyId);
         ArgumentNullException.ThrowIfNull(positions);
@@ -80,12 +82,26 @@ public static class PortfolioValuationAggregator
 
         decimal portfolioValue = listedValue + unlistedValue;
 
-        decimal? valuePerShare =
-            registeredCapital is > 0m
+        decimal? valuePerShare;
+
+        if (useCurrentShareOrUnitCount)
+        {
+            valuePerShare = currentShareOrUnitCount is > 0
+                ? Math.Round(
+                    portfolioValue * 1_000_000m /
+                    currentShareOrUnitCount.Value,
+                    0)
+                : null;
+        }
+        else
+        {
+            // Preserve existing historical valuation behavior.
+            valuePerShare = registeredCapital is > 0m
                 ? Math.Round(
                     portfolioValue / registeredCapital.Value * 1000m,
                     0)
                 : null;
+        }
 
         prices.TryGetValue(
             companyId,

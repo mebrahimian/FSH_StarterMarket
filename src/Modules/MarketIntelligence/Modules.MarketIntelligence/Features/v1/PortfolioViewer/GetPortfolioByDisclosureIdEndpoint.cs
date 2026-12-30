@@ -16,20 +16,58 @@ public static class GetPortfolioByDisclosureIdEndpoint
         return endpoints
             .MapGet(
                 "/portfolio-viewer/{disclosureId:guid}",
-                (
+                async Task<IResult> (
                     Guid disclosureId,
                     bool? latest,
+                    int? companyId,
                     IMediator mediator,
                     CancellationToken cancellationToken) =>
-                    mediator.Send(
-                        new GetPortfolioByDisclosureIdQuery(
-                            disclosureId,
-                            latest ?? false),
-                        cancellationToken))
+                {
+                    try
+                    {
+                        var result = await mediator.Send(
+                            new GetPortfolioByDisclosureIdQuery(
+                                disclosureId,
+                                latest ?? false,
+                                companyId),
+                            cancellationToken);
+
+                        return result is null
+                            ? Results.NotFound()
+                            : Results.Ok(result);
+                    }
+                    catch (FundPortfolioAccessDeniedException)
+                    {
+                        return Results.Forbid();
+                    }
+                })
             .WithName("GetPortfolioByDisclosureId")
             .WithSummary(
                 "Gets investment portfolio positions for a disclosure")
+            .Produces<PortfolioReportDto>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status403Forbidden)
+            .Produces(StatusCodes.Status404NotFound)
             .RequirePermission(
                 MarketIntelligencePermissions.Disclosures.View);
+    }
+}
+
+public sealed class FundPortfolioAccessDeniedException : Exception
+{
+    public FundPortfolioAccessDeniedException()
+        : base("Fund Intelligence requires a premium subscription.")
+    {
+    }
+
+    public FundPortfolioAccessDeniedException(string message)
+        : base(message)
+    {
+    }
+
+    public FundPortfolioAccessDeniedException(
+        string message,
+        Exception innerException)
+        : base(message, innerException)
+    {
     }
 }

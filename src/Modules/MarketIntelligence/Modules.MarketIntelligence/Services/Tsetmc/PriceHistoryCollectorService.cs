@@ -1,4 +1,4 @@
-﻿using FSH.Modules.MarketIntelligence.Data;
+using FSH.Modules.MarketIntelligence.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileSystemGlobbing;
 using Microsoft.Extensions.Logging;
@@ -15,9 +15,387 @@ public sealed class PriceHistoryCollectorService(
     MarketIntelligenceDbContext dbContext,
     TsetmcPriceReader priceReader,
     ILogger<PriceHistoryCollectorService> logger,
-    CalculationChangeService calculationChangeService)
+    CalculationChangeService calculationChangeService,
+    InstrumentTypes instrumentTypes)
 {
     //private readonly TsetmcOptions _tsetmcOptions = tsetmcOptions.Value;
+    private void ApplyInstrumentInfo(
+        TsetmcInstrument currentInstrument,
+        InstrumentInfoDto instrumentInfo)
+    {
+        if (instrumentInfo.Flow is int flow)
+        {
+            if (currentInstrument.Flow != flow)
+            {
+                currentInstrument.FlowTitle = null;
+            }
+
+            currentInstrument.Flow = flow;
+
+            if (instrumentInfo.FlowTitle?.Trim() is
+                { Length: > 0 and <= 128 } flowTitle)
+            {
+                currentInstrument.FlowTitle = flowTitle;
+            }
+        }
+
+        if (instrumentInfo.MarketGroupCode?.Trim() is
+                { Length: > 0 and <= 16 } marketGroupCode &&
+            instrumentInfo.MarketGroupTitle?.Trim() is
+                { Length: > 0 and <= 256 } marketGroupTitle)
+        {
+            currentInstrument.MarketGroupCode = marketGroupCode;
+            currentInstrument.MarketGroupTitle = marketGroupTitle;
+        }
+
+        if (instrumentInfo.InstrumentDescription?.Trim() is
+                { Length: > 0 and <= 512 } description)
+        {
+            currentInstrument.InstrumentDescription = description;
+        }
+
+        if (instrumentInfo.Sector?.SectorCode?.Trim() is
+                { Length: > 0 and <= 16 } sectorCode &&
+            instrumentInfo.Sector?.SectorName?.Trim() is
+                { Length: > 0 and <= 256 } sectorName)
+        {
+            currentInstrument.SectorCode = sectorCode;
+            currentInstrument.SectorName = sectorName;
+        }
+
+        if (instrumentInfo.ZTitad is decimal totalShares &&
+            totalShares > 0 &&
+            totalShares <= long.MaxValue &&
+            totalShares == decimal.Truncate(totalShares))
+        {
+            currentInstrument.TotalShares =
+                decimal.ToInt64(totalShares);
+        }
+
+        if (instrumentTypes.IsFund(currentInstrument.YVal) &&
+            instrumentInfo.EtfIssuedUnit is decimal issuedUnits &&
+            issuedUnits > 0 &&
+            issuedUnits <= long.MaxValue &&
+            issuedUnits == decimal.Truncate(issuedUnits) &&
+            instrumentInfo.EtfUnitDeven is int unitDeven &&
+            DateOnly.TryParseExact(
+                unitDeven.ToString(CultureInfo.InvariantCulture),
+                "yyyyMMdd",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out DateOnly unitDate) &&
+            (currentInstrument.EtfUnitDate is not DateOnly previousUnitDate ||
+             unitDate >= previousUnitDate))
+        {
+            currentInstrument.EtfIssuedUnits =
+                decimal.ToInt64(issuedUnits);
+
+            currentInstrument.EtfUnitDate = unitDate;
+        }
+    }
+
+    private async Task CollectEtfValuationsAsync(
+        IReadOnlyCollection<TsetmcInstrument> universeInstruments,
+        DateOnly tradeDate,
+        IReadOnlyDictionary<int, InstrumentValuationHistory> existingValuations,
+        List<InstrumentValuationHistory> newValuations,
+        CancellationToken cancellationToken)
+    {
+        TsetmcInstrument[] funds = universeInstruments
+            .Where(x => instrumentTypes.IsFund(x.YVal))
+            .ToArray();
+
+        if (funds.Length == 0)
+        {
+            return;
+        }
+
+        List<(
+            TsetmcInstrument Instrument,
+            DateOnly Date,
+            TimeOnly Time,
+            decimal Redemption,
+            decimal Subscription)> observations = [];
+
+        int consecutiveFailures = 0;
+
+        foreach (TsetmcInstrument fund in funds)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            try
+            {
+                using var requestTimeout =
+                    CancellationTokenSource.CreateLinkedTokenSource(
+                        cancellationToken);
+
+                requestTimeout.CancelAfter(
+                    TimeSpan.FromSeconds(8));
+
+                EtfNavDto? nav = await priceReader
+                    .GetEtfNavAsync(
+                        fund.InsCode,
+                        requestTimeout.Token)
+                    .ConfigureAwait(false);
+
+                consecutiveFailures = 0;
+
+                if (nav is null ||
+                    !string.Equals(
+                        nav.InsCode,
+                        fund.InsCode,
+                        StringComparison.Ordinal) ||
+                    nav.NavRedemption is not decimal redemption ||
+                    redemption <= 0m ||
+                    nav.NavSubscription is not decimal subscription ||
+                    subscription <= 0m ||
+                    nav.DEven is not int deven ||
+                    nav.HEven is not int heven)
+                {
+                    continue;
+                }
+
+                if (!DateOnly.TryParseExact(
+                        deven.ToString(
+                            CultureInfo.InvariantCulture),
+                        "yyyyMMdd",
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.None,
+                        out DateOnly navDate) ||
+                    !TimeOnly.TryParseExact(
+                        heven.ToString(
+                            "D6",
+                            CultureInfo.InvariantCulture),
+                        "HHmmss",
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.None,
+                        out TimeOnly navTime))
+                {
+                    continue;
+                }
+
+                observations.Add((
+                    fund,
+                    navDate,
+                    navTime,
+                    redemption,
+                    subscription));
+            }
+            catch (Exception ex) when (
+                ex is HttpRequestException or
+                    System.Text.Json.JsonException or
+                    TimeoutException ||
+                (ex is OperationCanceledException &&
+                 !cancellationToken.IsCancellationRequested))
+            {
+                consecutiveFailures++;
+
+                if (logger.IsEnabled(LogLevel.Warning))
+                {
+                    logger.LogWarning(
+                        ex,
+                        "TSETMC ETF NAV failed. InstrumentId={InstrumentId}, InsCode={InsCode}",
+                        fund.Id,
+                        fund.InsCode);
+                }
+
+                if (consecutiveFailures >= 5)
+                {
+                    break;
+                }
+            }
+        }
+
+        // Reuse already loaded daily valuations.
+
+        Dictionary<(int InstrumentId, DateOnly Date),
+            InstrumentValuationHistory> history = [];
+
+        foreach (InstrumentValuationHistory row
+                 in existingValuations.Values)
+        {
+            history[(row.InstrumentId, row.ObservedDate)] = row;
+        }
+
+        foreach (InstrumentValuationHistory row in newValuations)
+        {
+            history[(row.InstrumentId, row.ObservedDate)] = row;
+        }
+
+        // NAV date and issued-unit date are independent.
+
+        DateOnly[] otherDates = observations
+            .Select(x => x.Date)
+            .Concat(
+                funds
+                    .Where(x => x.EtfUnitDate.HasValue &&
+                                x.EtfIssuedUnits > 0)
+                    .Select(x => x.EtfUnitDate!.Value))
+            .Where(x => x != tradeDate)
+            .Distinct()
+            .ToArray();
+
+        int[] fundIds = funds
+            .Select(x => x.Id)
+            .ToArray();
+
+        if (otherDates.Length > 0)
+        {
+            List<InstrumentValuationHistory> otherRows =
+                await dbContext.InstrumentValuationHistory
+                    .AsTracking()
+                    .Where(x =>
+                        EF.Constant(fundIds)
+                            .Contains(x.InstrumentId) &&
+                        EF.Constant(otherDates)
+                            .Contains(x.ObservedDate))
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+            foreach (InstrumentValuationHistory row in otherRows)
+            {
+                history[(row.InstrumentId, row.ObservedDate)] = row;
+            }
+        }
+
+        InstrumentValuationHistory GetOrCreate(
+            int instrumentId,
+            DateOnly observedDate)
+        {
+            var key = (instrumentId, observedDate);
+
+            if (history.TryGetValue(
+                    key,
+                    out InstrumentValuationHistory? existing))
+            {
+                return existing;
+            }
+
+            InstrumentValuationHistory created = new(
+                instrumentId,
+                observedDate,
+                null,
+                null,
+                null,
+                null,
+                null);
+
+            history.Add(key, created);
+            newValuations.Add(created);
+
+            return created;
+        }
+
+        // Update latest NAV and its actual daily history.
+
+        foreach (var observation in observations)
+        {
+            TsetmcInstrument fund = observation.Instrument;
+
+            bool isNewer =
+                fund.NavDate is not DateOnly lastDate ||
+                observation.Date > lastDate ||
+                (observation.Date == lastDate &&
+                 (fund.NavTime is not TimeOnly lastTime ||
+                  observation.Time > lastTime));
+
+            if (isNewer)
+            {
+                fund.NavRedemption = observation.Redemption;
+                fund.NavSubscription = observation.Subscription;
+                fund.NavDate = observation.Date;
+                fund.NavTime = observation.Time;
+            }
+
+            GetOrCreate(
+                    fund.Id,
+                    observation.Date)
+                .UpdateEtfNav(
+                    observation.Redemption,
+                    observation.Subscription,
+                    observation.Time);
+        }
+
+        // Store issued units using their own announcement date.
+
+        foreach (TsetmcInstrument fund in funds)
+        {
+            if (fund.EtfIssuedUnits is long units &&
+                units > 0 &&
+                fund.EtfUnitDate is DateOnly unitDate)
+            {
+                GetOrCreate(fund.Id, unitDate)
+                    .UpdateEtfIssuedUnits(units);
+            }
+        }
+
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation(
+                "TSETMC ETF NAV collected. Funds={Funds}, ValidNav={ValidNav}",
+                funds.Length,
+                observations.Count);
+        }
+    }
+
+    private async Task SyncTsetmcFlowsAsync(
+        CancellationToken cancellationToken)
+    {
+        await dbContext.Database.ExecuteSqlRawAsync(
+            """
+            DECLARE @SourceFlows TABLE
+            (
+                Flow INT PRIMARY KEY,
+                FlowTitle NVARCHAR(128) NULL
+            );
+
+            INSERT INTO @SourceFlows (Flow, FlowTitle)
+            SELECT
+                i.Flow,
+                CASE
+                    WHEN COUNT(DISTINCT NULLIF(
+                        LTRIM(RTRIM(i.FlowTitle)), N''
+                    )) = 1
+                    THEN MAX(NULLIF(
+                        LTRIM(RTRIM(i.FlowTitle)), N''
+                    ))
+                    ELSE NULL
+                END
+            FROM dbo.TsetmcInstruments i
+            WHERE i.Flow IS NOT NULL
+            GROUP BY i.Flow;
+
+            INSERT INTO marketintelligence.TsetmcFlows
+            (
+                Flow,
+                FlowTitle
+            )
+            SELECT
+                s.Flow,
+                s.FlowTitle
+            FROM @SourceFlows s
+            WHERE NOT EXISTS
+            (
+                SELECT 1
+                FROM marketintelligence.TsetmcFlows f
+                    WITH (UPDLOCK, HOLDLOCK)
+                WHERE f.Flow = s.Flow
+            );
+
+            UPDATE f
+            SET f.FlowTitle = s.FlowTitle
+            FROM marketintelligence.TsetmcFlows f
+            INNER JOIN @SourceFlows s
+                ON s.Flow = f.Flow
+            WHERE NULLIF(
+                LTRIM(RTRIM(f.FlowTitle)), N''
+            ) IS NULL
+            AND s.FlowTitle IS NOT NULL;
+            """,
+            cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public async Task<(int Inserted, int? LastDEven)> BackfillInstrumentAsync(
         int instrumentId,
         CancellationToken cancellationToken,
@@ -25,7 +403,7 @@ public sealed class PriceHistoryCollectorService(
     {
         TsetmcInstrument? instrument =
             await dbContext.TsetmcInstruments
-                .AsNoTracking()
+                .AsTracking()
                 .SingleOrDefaultAsync(
                     x => x.Id == instrumentId,
                     cancellationToken)
@@ -314,7 +692,64 @@ public sealed class PriceHistoryCollectorService(
             }
         }
 
-        if (inserted > 0 ||
+
+        bool instrumentInfoReceived = false;
+
+        bool needsInstrumentInfo =
+            instrument.TotalShares is null ||
+            instrument.Flow is null ||
+            instrument.MarketGroupCode is null ||
+            instrument.SectorCode is null ||
+            (instrumentTypes.IsFund(instrument.YVal) &&
+             (instrument.EtfIssuedUnits is null ||
+              instrument.EtfUnitDate is null));
+
+        if (needsInstrumentInfo)
+        {
+            try
+            {
+                InstrumentInfoDto? instrumentInfo =
+                    await priceReader
+                        .GetInstrumentInfoAsync(
+                            instrument.InsCode,
+                            cancellationToken)
+                        .ConfigureAwait(false);
+
+                if (instrumentInfo is not null &&
+                    string.Equals(
+                        instrumentInfo.InsCode,
+                        instrument.InsCode,
+                        StringComparison.Ordinal))
+                {
+                    ApplyInstrumentInfo(
+                        instrument,
+                        instrumentInfo);
+
+                    instrumentInfoReceived = true;
+                }
+                else if (logger.IsEnabled(LogLevel.Warning))
+                {
+                    logger.LogWarning(
+                        "TSETMC instrument info unavailable or mismatched. InstrumentId={InstrumentId}, InsCode={InsCode}",
+                        instrumentId,
+                        instrument.InsCode);
+                }
+            }
+            catch (HttpRequestException ex)
+            {
+                if (logger.IsEnabled(LogLevel.Warning))
+                {
+                    logger.LogWarning(
+                        ex,
+                        "TSETMC instrument info backfill failed. InstrumentId={InstrumentId}, InsCode={InsCode}",
+                        instrumentId,
+                        instrument.InsCode);
+                }
+            }
+        }
+
+        if (instrumentInfoReceived ||
+            inserted > 0 ||
             marketUpdated > 0 ||
             clientTypeUpdated > 0 ||
             shareChangesInserted > 0 ||
@@ -323,6 +758,11 @@ public sealed class PriceHistoryCollectorService(
             await dbContext
                 .SaveChangesAsync(cancellationToken)
                 .ConfigureAwait(false);
+        }
+
+        if (instrumentInfoReceived)
+        {
+            await SyncTsetmcFlowsAsync(cancellationToken);
         }
 
         if (logger.IsEnabled(LogLevel.Information))
@@ -352,15 +792,11 @@ public sealed class PriceHistoryCollectorService(
             await dbContext.Database
                 .SqlQueryRaw<PriceHistoryUniverseRow>(
                     """
-                SELECT 
-                    ci.CompanyId,
-                    cm.Symbol,
-                    ti.Id AS TsetmcInstrumentId
-                FROM marketintelligence.CompanyIndustries ci
-                INNER JOIN marketintelligence.vw_CompanyMaster cm
-                    ON ci.CompanyId = cm.CompanyId
-                LEFT JOIN dbo.TsetmcInstruments ti
-                ON cm.FSortSymbol = ti.NormalizedSymbol
+                SELECT
+                    p.CompanyId,
+                    p.Symbol,
+                    p.InstrumentId AS TsetmcInstrumentId
+                FROM marketintelligence.CompanyProfileView p
                 
                 """)
                 .ToListAsync(cancellationToken)
@@ -402,6 +838,7 @@ public sealed class PriceHistoryCollectorService(
 
         Dictionary<int, InstrumentValuationHistory> existingValuations =
             await dbContext.InstrumentValuationHistory
+                .AsTracking()
                 .Where(x => x.ObservedDate == tradeDate)
                 .ToDictionaryAsync(
                     x => x.InstrumentId,
@@ -421,13 +858,16 @@ public sealed class PriceHistoryCollectorService(
 
         List<TsetmcInstrument> universeInstruments =
             await dbContext.TsetmcInstruments
-                .AsNoTracking()
+                .AsTracking()
                 .Where(x =>
                     EF.Constant(universeInstrumentIds)
                         .Contains(x.Id) &&
                     !string.IsNullOrWhiteSpace(x.InsCode))
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
+
+        Dictionary<int, TsetmcInstrument> instrumentsById =
+            universeInstruments.ToDictionary(x => x.Id);
 
         Dictionary<string, int> instrumentByInsCode =
             universeInstruments
@@ -736,6 +1176,20 @@ public sealed class PriceHistoryCollectorService(
                 continue;
             }
 
+            // Update current instrument capital information.
+            // Reuse the existing InstrumentInfo API response.
+            if (instrumentInfo is not null &&
+                instrumentsById.TryGetValue(
+                    instrumentId,
+                    out TsetmcInstrument? currentInstrument) &&
+                string.Equals(
+                    instrumentInfo.InsCode,
+                    currentInstrument.InsCode,
+                    StringComparison.Ordinal))
+            {
+                ApplyInstrumentInfo(currentInstrument, instrumentInfo);
+            }
+
             decimal? sectorPe = instrumentInfo?.Eps?.SectorPE;
 
             decimal? salesPerShare =
@@ -776,6 +1230,14 @@ public sealed class PriceHistoryCollectorService(
                 newValuations.Add(newValuation);
             }
         }
+
+        await CollectEtfValuationsAsync(
+                universeInstruments,
+                tradeDate,
+                existingValuations,
+                newValuations,
+                cancellationToken)
+            .ConfigureAwait(false);
 
         HashSet<int> changedPriceCompanyIds = universe
                .Where(x => x.TsetmcInstrumentId.HasValue &&
@@ -837,6 +1299,9 @@ public sealed class PriceHistoryCollectorService(
                         cancellationToken);
 
                 await dbContext.SaveChangesAsync(cancellationToken);
+
+
+                await SyncTsetmcFlowsAsync(cancellationToken);
 
                 foreach (int companyId in affectedPortfolioCompanyIds)
                 {

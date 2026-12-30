@@ -36,7 +36,36 @@ public sealed class CompanyIdBackfillService(
                         .Distinct()
                         .ToArray(),
                     StringComparer.Ordinal);
+        var listedCompanyIds = companies
+    .Select(x => x.CompanyId)
+    .ToHashSet();
 
+        var aliases = await dbContext.PortfolioCompanyAliases
+            .AsNoTracking()
+            .Where(x =>
+                x.IsActive &&
+                x.IsListed &&
+                x.FSortSymbol != null)
+            .Select(x => new
+            {
+                x.CompanyId,
+                x.FSortSymbol
+            })
+            .ToListAsync(cancellationToken);
+
+        foreach (var aliasGroup in aliases
+            .Where(x =>
+                !string.IsNullOrWhiteSpace(x.FSortSymbol) &&
+                listedCompanyIds.Contains(x.CompanyId))
+            .GroupBy(x => x.FSortSymbol!, StringComparer.Ordinal))
+        {
+            companyLookup.TryAdd(
+                aliasGroup.Key,
+                aliasGroup
+                    .Select(x => x.CompanyId)
+                    .Distinct()
+                    .ToArray());
+        }
         List<string> disclosureSymbols =
             await dbContext.Disclosures
                 .AsNoTracking()

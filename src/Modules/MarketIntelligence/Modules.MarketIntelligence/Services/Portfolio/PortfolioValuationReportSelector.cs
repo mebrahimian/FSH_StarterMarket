@@ -14,10 +14,10 @@ public sealed record PortfolioValuationReportRef(
 public static class PortfolioValuationReportSelector
 {
     public static async Task<
-    IReadOnlyList<PortfolioValuationReportRef>> GetReportsAsync(
-        MarketIntelligenceDbContext dbContext,
-        CancellationToken cancellationToken,
-        int? companyId = null)
+        IReadOnlyList<PortfolioValuationReportRef>> GetReportsAsync(
+           MarketIntelligenceDbContext dbContext,
+           CancellationToken cancellationToken,
+           int? companyId = null)
     {
         ArgumentNullException.ThrowIfNull(dbContext);
 

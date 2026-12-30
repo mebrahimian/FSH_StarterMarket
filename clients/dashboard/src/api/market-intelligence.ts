@@ -179,6 +179,11 @@ export type PortfolioNavigationTarget = {
     disclosureId: string;
     periodEndDate: string;
 };
+export type RelatedPortfolio = {
+    companyId: number;
+    symbol: string;
+    companyName: string;
+};
 export type PortfolioReport = {
     disclosureId: string;
     tracingNo: number;
@@ -199,7 +204,8 @@ export type PortfolioReport = {
     listedReportedMarketValue: number | null;
     unlistedReportedValue: number | null;
 
-    isLatestPortfolio: boolean;
+    isLatestPortfolio: boolean;    
+    relatedPortfolios: RelatedPortfolio[];    
     currentListedValue: number | null;
     currentPortfolioValue: number | null;
     registeredCapital: number | null;
@@ -657,9 +663,20 @@ export function unmatchPortfolioCompany(
 export function getPortfolioByDisclosureId(
     disclosureId: string,
     latest = false,
+    companyId?: number,
 ): Promise<PortfolioReport | null> {
-    const query = latest
-        ? "?latest=true"
+    const params = new URLSearchParams();
+
+    if (latest) {
+        params.set("latest", "true");
+    }
+
+    if (companyId !== undefined && companyId !== null) {
+        params.set("companyId", String(companyId));
+    }
+
+    const query = params.size > 0
+        ? `?${params.toString()}`
         : "";
 
     return apiFetch<PortfolioReport | null>(

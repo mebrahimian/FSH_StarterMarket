@@ -319,7 +319,12 @@
       "zScoreOutflow": "Outflow Z-Score = (Average net flow over the previous {{days}} trading days − Net flow on the signal date) ÷ Standard deviation over the same period. Higher scores indicate more unusual outflow.",
       "flowMultipleOutflow": "Absolute net real money outflow on the signal date divided by the average absolute net flow over the previous {{days}} trading days. Both inflow and outflow days contribute to the historical average."
     }
+  },
+  "performanceAccess": {
+    "title": "Report access guide",
+    "sales": "Historical sales reports are free for all companies. Access to each company's latest report depends on your subscription and selected symbols. Once a new report is published and processed, the previous report becomes available to all users.",
+    "portfolio": "Explore Sadaf Bourse's analytical features with free access to current and historical portfolio reports for {{symbols}}. Access to other investment companies depends on your subscription and selected symbols.",
+    "portfolioFallback": "Explore Sadaf Bourse's analytical features with free access to current and historical portfolio reports for three default symbols. Access to other investment companies depends on your subscription and selected symbols."
   }
-
-
 }
+

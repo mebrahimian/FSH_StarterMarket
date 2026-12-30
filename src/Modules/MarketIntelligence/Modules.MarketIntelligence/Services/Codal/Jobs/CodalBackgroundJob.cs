@@ -1,4 +1,4 @@
-﻿using FSH.Framework.Jobs.Services;
+using FSH.Framework.Jobs.Services;
 using FSH.Modules.MarketIntelligence.Data;
 using FSH.Modules.MarketIntelligence.Domain;
 using FSH.Modules.MarketIntelligence.Domain.Enums;
@@ -10,6 +10,7 @@ using Microsoft.Extensions.Configuration;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using System.Globalization;
+using Microsoft.Data.SqlClient;
 
 namespace FSH.Modules.MarketIntelligence.Services.Codal.Jobs;
 
@@ -41,25 +42,88 @@ public sealed class CodalBackgroundJob(
 
         return setting;
     }
-    public async Task RunIncrementalAsync(
+
+    public Task RunIncrementalAsync(
     CancellationToken cancellationToken)
     {
-        await companyIdBackfillService
-            .RunAsync(cancellationToken);
-
-        await collectorService
-            .CollectIncrementalAsync(
-                cancellationToken);
+        return RunIncrementalExclusiveAsync(
+            scheduled: false,
+            cancellationToken: cancellationToken);
     }
-    public async Task RunScheduledIncrementalAsync(CancellationToken cancellationToken)
+
+    public Task RunScheduledIncrementalAsync(
+        CancellationToken cancellationToken)
     {
-        CodalIncrementalScheduleSetting setting =
-            await GetScheduleSettingAsync(cancellationToken)
+        return RunIncrementalExclusiveAsync(
+            scheduled: true,
+            cancellationToken: cancellationToken);
+    }
+
+    private async Task RunIncrementalExclusiveAsync(
+        bool scheduled,
+        CancellationToken cancellationToken)
+    {
+        string connectionString =
+            dbContext.Database.GetConnectionString()
+            ?? throw new InvalidOperationException(
+                "Database connection string is missing.");
+
+        var connectionOptions =
+            new SqlConnectionStringBuilder(connectionString)
+            {
+                Pooling = false
+            };
+
+        await using var lockConnection =
+            new SqlConnection(connectionOptions.ConnectionString);
+
+        await lockConnection.OpenAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        await using var command =
+            lockConnection.CreateCommand();
+
+        command.CommandText =
+            """
+        DECLARE @result int;
+
+        EXEC @result = sys.sp_getapplock
+            @Resource = N'MI:Codal:Incremental',
+            @LockMode = 'Exclusive',
+            @LockOwner = 'Session',
+            @LockTimeout = 0,
+            @DbPrincipal = 'public';
+
+        SELECT @result;
+        """;
+
+        object? result =
+            await command.ExecuteScalarAsync(cancellationToken)
                 .ConfigureAwait(false);
 
-        if (!ShouldRunIncremental(setting))
+        if (result is int lockStatus && lockStatus == -1)
         {
             return;
+        }
+
+        if (result is not int status || status < 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            throw new InvalidOperationException(
+                $"Failed to acquire Codal Incremental lock. Result={result}");
+        }
+
+        if (scheduled)
+        {
+            CodalIncrementalScheduleSetting setting =
+                await GetScheduleSettingAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+            if (!ShouldRunIncremental(setting))
+            {
+                return;
+            }
         }
 
         await jobStatusService.ExecuteAsync(
@@ -128,17 +192,6 @@ public sealed class CodalBackgroundJob(
                 fromDate,
                 frozenToDate,
                 true, CancellationToken.None);
-    }
-    [AutomaticRetry(Attempts = 0)]
-    public async Task RunMonthlyCapitalBackfillAsync(
-        DateTime fromDate,
-        DateTime toDate,
-        CancellationToken cancellationToken)
-    {
-        await collectorService.BackfillMonthlyCapitalAsync(
-            fromDate,
-            toDate,
-            cancellationToken);
     }
     [AutomaticRetry(Attempts = 0)]   
     public async Task RunParsePendingAsync(

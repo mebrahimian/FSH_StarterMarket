@@ -2090,8 +2090,22 @@ namespace FSH.Starter.Migrations.MSSQL.MarketIntelligence
                         .HasPrecision(20, 6)
                         .HasColumnType("decimal(20,6)");
 
+                    b.Property<long?>("EtfIssuedUnits")
+                        .HasColumnType("bigint");
+
                     b.Property<int>("InstrumentId")
                         .HasColumnType("int");
+
+                    b.Property<decimal?>("NavRedemption")
+                        .HasPrecision(20, 6)
+                        .HasColumnType("decimal(20,6)");
+
+                    b.Property<decimal?>("NavSubscription")
+                        .HasPrecision(20, 6)
+                        .HasColumnType("decimal(20,6)");
+
+                    b.Property<TimeOnly?>("NavTime")
+                        .HasColumnType("time(0)");
 
                     b.Property<DateOnly>("ObservedDate")
                         .HasColumnType("date");
@@ -2753,10 +2767,27 @@ namespace FSH.Starter.Migrations.MSSQL.MarketIntelligence
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<long?>("EtfIssuedUnits")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateOnly?>("EtfUnitDate")
+                        .HasColumnType("date");
+
+                    b.Property<int?>("Flow")
+                        .HasColumnType("int");
+
+                    b.Property<string>("FlowTitle")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
                     b.Property<string>("InsCode")
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)");
+
+                    b.Property<string>("InstrumentDescription")
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)");
 
                     b.Property<string>("Isin")
                         .IsRequired()
@@ -2766,20 +2797,53 @@ namespace FSH.Starter.Migrations.MSSQL.MarketIntelligence
                     b.Property<DateTimeOffset>("LastSeenAt")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("MarketGroupCode")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("MarketGroupTitle")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateOnly?>("NavDate")
+                        .HasColumnType("date");
+
+                    b.Property<decimal?>("NavRedemption")
+                        .HasPrecision(20, 6)
+                        .HasColumnType("decimal(20,6)");
+
+                    b.Property<decimal?>("NavSubscription")
+                        .HasPrecision(20, 6)
+                        .HasColumnType("decimal(20,6)");
+
+                    b.Property<TimeOnly?>("NavTime")
+                        .HasColumnType("time(0)");
 
                     b.Property<string>("NormalizedSymbol")
                         .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("nvarchar(128)");
 
+                    b.Property<string>("SectorCode")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("SectorName")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
                     b.Property<string>("Symbol")
                         .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("nvarchar(128)");
+
+                    b.Property<long?>("TotalShares")
+                        .HasColumnType("bigint");
 
                     b.Property<string>("YVal")
                         .IsRequired()

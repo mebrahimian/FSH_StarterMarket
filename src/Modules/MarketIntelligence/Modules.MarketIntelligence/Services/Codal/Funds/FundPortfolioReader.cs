@@ -1,4 +1,4 @@
-using ExcelDataReader;
+﻿using ExcelDataReader;
 using Microsoft.Extensions.Configuration;
 using System.Globalization;
 using System.Net;
@@ -13,9 +13,50 @@ public sealed partial class FundPortfolioReader(
     IConfiguration configuration,
     CodalRequestGate requestGate)
 {
+    internal sealed record FundPortfolioAttachment(
+    Uri DownloadUri,
+    string Description);
+    internal sealed record FundPortfolioAttachmentReport(
+    string Description,
+    string? FileName,
+    FundPortfolioReport Report);
+
     internal async Task<FundPortfolioReport> ReadAsync(
-    string disclosureUrl,
-    CancellationToken cancellationToken = default)
+        string disclosureUrl,
+        CancellationToken cancellationToken = default)
+    {
+        var totalWatch = Stopwatch.StartNew();
+
+        var attachments = await ReadAttachmentsAsync(
+            disclosureUrl,
+            cancellationToken);
+
+        if (attachments.Count != 1)
+        {
+            foreach (var attachment in attachments)
+{
+    await ReadAttachmentAsync(
+        attachment,
+        cancellationToken);
+}
+            throw new InvalidDataException(
+                $"Expected one portfolio attachment. Found {attachments.Count}.");
+        }
+
+        var report = await ReadAttachmentAsync(
+            attachments[0],
+            cancellationToken);
+
+        Console.WriteLine(
+            $"Fund: Total elapsed {totalWatch.Elapsed.TotalSeconds:F2}s");
+
+        return report.Report;
+    }
+
+    internal async Task<IReadOnlyList<FundPortfolioAttachment>>
+        ReadAttachmentsAsync(
+            string disclosureUrl,
+            CancellationToken cancellationToken = default)
     {
         string baseUrl = configuration["Codal:BaseUrl"]
             ?? throw new InvalidOperationException(
@@ -24,36 +65,13 @@ public sealed partial class FundPortfolioReader(
         var attachmentUri = new Uri(
             new Uri(baseUrl), disclosureUrl);
 
-        var totalWatch = Stopwatch.StartNew();
-
-        Debug.WriteLine("Fund: Waiting for request gate...");
-
         string html = await requestGate.ExecuteAsync(
-            async ct =>
-            {
-                Debug.WriteLine(
-                    $"Fund: Gate entered after {totalWatch.Elapsed.TotalSeconds:F2}s");
-
-                var httpWatch = Stopwatch.StartNew();
-
-                string result = await httpClient.GetStringAsync(
-                    attachmentUri, ct);
-
-                Debug.WriteLine(
-                    $"Fund: HTTP completed after {httpWatch.Elapsed.TotalSeconds:F2}s");
-
-                return result;
-            },
+            ct => httpClient.GetStringAsync(attachmentUri, ct),
             cancellationToken);
 
-        Debug.WriteLine(
-            $"Fund: HTML total elapsed {totalWatch.Elapsed.TotalSeconds:F2}s");
-
-        var links = new HashSet<string>(
-    StringComparer.OrdinalIgnoreCase);
-
-        var excelLinks = new HashSet<string>(
-            StringComparer.OrdinalIgnoreCase);
+        var attachments =
+            new Dictionary<string, FundPortfolioAttachment>(
+                StringComparer.Ordinal);
 
         foreach (string row in Regex.Matches(
             html,
@@ -64,7 +82,14 @@ public sealed partial class FundPortfolioReader(
             .Select(match => match.Value))
         {
             string decodedRow = WebUtility.HtmlDecode(row);
-            string normalized = Normalize(decodedRow);
+
+            // Only Excel attachments.
+            if (!decodedRow.Contains(
+                    "/xls.gif",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
 
             Match link = Regex.Match(
                 decodedRow,
@@ -78,50 +103,48 @@ public sealed partial class FundPortfolioReader(
                 continue;
             }
 
-            string url = WebUtility.HtmlDecode(
-                link.Groups["url"].Value);
+            string url = link.Groups["url"].Value;
 
-            if (decodedRow.Contains(
-                    "/xls.gif",
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                excelLinks.Add(url);
-            }
+            var downloadUri = new Uri(attachmentUri, url);
 
-            if (normalized.Contains(
-                    "پرتفوی", StringComparison.Ordinal) ||
-                normalized.Contains(
-                    "پورتفوی", StringComparison.Ordinal))
-            {
-                links.Add(url);
-            }
+            string description = WebUtility.HtmlDecode(
+                Regex.Replace(
+                    row,
+                    @"<[^>]+>",
+                    " ",
+                    RegexOptions.CultureInvariant,
+                    TimeSpan.FromSeconds(5))).Trim();
+
+            attachments.TryAdd(
+                downloadUri.AbsoluteUri,
+                new FundPortfolioAttachment(
+                    downloadUri,
+                    description));
         }
 
-        // Fallback: use the only Excel attachment
-        // when no portfolio attachment is identified by description.
-        if (links.Count == 0 && excelLinks.Count == 1)
-        {
-            links.Add(excelLinks.Single());
+        Console.WriteLine(
+            $"Fund: Attachment links found: {attachments.Count}");
 
+        foreach (var attachment in attachments.Values)
+        {
             Console.WriteLine(
-    $"Fund: Single Excel attachment selected by fallback. Count={excelLinks.Count}");
-        }
-        Console.WriteLine($"Fund: Attachment links found: {links.Count}");
-
-        if (links.Count != 1)
-        {
-            throw new InvalidDataException(
-                $"Expected one portfolio attachment. Found {links.Count}.");
+                $"Fund: Attachment description={attachment.Description}");
         }
 
-        var downloadUri = new Uri(
-            attachmentUri, links.Single());
+        return attachments.Values.ToList();
+    }
 
-        Console.WriteLine($"Fund: Download URL: {downloadUri}");
+    internal async Task<FundPortfolioAttachmentReport>
+    ReadAttachmentAsync(
+        FundPortfolioAttachment attachment,
+        CancellationToken cancellationToken = default)
+    {
+        Console.WriteLine(
+            $"Fund: Download URL: {attachment.DownloadUri}");
 
         var downloadWatch = Stopwatch.StartNew();
 
-        byte[] content = await requestGate.ExecuteAsync(
+        var downloaded = await requestGate.ExecuteAsync(
             async ct =>
             {
                 Console.WriteLine(
@@ -129,29 +152,62 @@ public sealed partial class FundPortfolioReader(
 
                 var httpWatch = Stopwatch.StartNew();
 
-                byte[] result = await httpClient.GetByteArrayAsync(
-                    downloadUri, ct);
+                using var response = await httpClient.GetAsync(
+                    attachment.DownloadUri, ct);
+
+                response.EnsureSuccessStatusCode();
+
+                var disposition =
+                    response.Content.Headers.ContentDisposition;
+
+                string? fileName = disposition?.FileNameStar;
+
+                if (string.IsNullOrWhiteSpace(fileName))
+                {
+                    fileName = disposition?.FileName?.Trim('"');
+
+                    if (!string.IsNullOrWhiteSpace(fileName) &&
+                        fileName.All(c => c <= '\u00FF'))
+                    {
+                        try
+                        {
+                            fileName = new UTF8Encoding(false, true)
+                                .GetString(
+                                    Encoding.Latin1.GetBytes(fileName));
+                        }
+                        catch (DecoderFallbackException)
+                        {
+                            // Preserve the original filename.
+                            Debug.WriteLine(
+                                "Fund: Filename UTF8 recovery failed.");
+                        }
+                    }
+                }
+
+                byte[] content =
+                    await response.Content.ReadAsByteArrayAsync(ct);
+
+                Console.WriteLine(
+                    $"Fund: FileName={fileName}");
 
                 Console.WriteLine(
                     $"Fund: Excel HTTP completed after {httpWatch.Elapsed.TotalSeconds:F2}s");
 
-                return result;
+                return (Content: content, FileName: fileName);
             },
             cancellationToken);
 
-        Debug.WriteLine($"Fund: Excel size: {content.Length} bytes");
-
-        using var stream = new MemoryStream(content);
+        using var stream = new MemoryStream(downloaded.Content);
 
         var report = ReadExcel(stream);
 
         Console.WriteLine(
             $"Fund: Positions read: {report.Positions.Count}");
 
-        Console.WriteLine(
-            $"Fund: Total elapsed {totalWatch.Elapsed.TotalSeconds:F2}s");
-
-        return report;
+        return new FundPortfolioAttachmentReport(
+            attachment.Description,
+            downloaded.FileName,
+            report);
     }
 
     internal static FundPortfolioReport ReadExcel(
@@ -173,7 +229,20 @@ public sealed partial class FundPortfolioReader(
         int tableCount = 0;
         do
         {
-            
+            if (string.Equals(
+                    reader.VisibleState,
+                    "hidden",
+                    StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(
+                    reader.VisibleState,
+                    "veryHidden",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine(
+                    $"Fund: Hidden sheet skipped. Sheet={reader.Name}");
+                continue;
+            }
+
             int[]? columns = null;
             int? capitalColumn = null;
             int[]? bondColumns = null;
@@ -216,6 +285,8 @@ public sealed partial class FundPortfolioReader(
             var incomePeriodHeaders = new List<string>();
             bool portfolioContext = false;
             var positions = new List<FundPortfolioRow>();
+            bool sheetPeriodValidated = false;
+            bool awaitingPageContinuation = false;
 
             while (reader.Read())
             {
@@ -286,7 +357,9 @@ public sealed partial class FundPortfolioReader(
 
                     string headerText = string.Concat(
                         cells.Select(x => x.Text));
-                    if ((sheetName is "جلد" or "روکش" or "صفحهنخست" or "سربرگ") && 
+                    if (((sheetName is "جلد" or "روکش" or "صفحهنخست" or "سربرگ" or "کاور") ||
+                        string.Equals(reader.Name.Trim(), "Sheet1",
+                        StringComparison.OrdinalIgnoreCase)) &&
                         headerText.Length > 0)
                     {
                         if (expectCoverPeriodDates)
@@ -316,18 +389,22 @@ public sealed partial class FundPortfolioReader(
                         }
                     }
 
-                    bool isPortfolioPeriodSheet = sheetName is
-    "جلد" or
-    "روکش" or
-    "رویه" or
-    "صفحهنخست" or
-    "صفحهاول" or
-    "سربرگ" or
-    "سهام" or
-    "سپرده" or
-    "سپردهها" or
-    "سپردهبانکی" or
-    "سپردههایبانکی";
+                    bool isPortfolioPeriodSheet =
+                        (sheetName is
+                            "کاور" or
+                            "جلد" or
+                            "روکش" or
+                            "رویه" or
+                            "صفحهنخست" or
+                            "صفحهاول" or
+                            "سربرگ" or
+                            "سهام" or
+                            "سپرده" or
+                            "سپردهها" or
+                            "سپردهبانکی" or
+                            "سپردههایبانکی") ||
+                            string.Equals(reader.Name.Trim(), "Sheet1",
+                            StringComparison.OrdinalIgnoreCase);
 
                     Match dateMatch = Regex.Match(
                         headerText,
@@ -335,7 +412,19 @@ public sealed partial class FundPortfolioReader(
                         RegexOptions.CultureInvariant,
                         TimeSpan.FromSeconds(2));
 
-                    if (dateMatch.Success)
+                    // Fallback: detect period from equity table header.
+                    if (!dateMatch.Success &&
+                        sheetName == "سهام" &&
+                        !sheetPeriodValidated)
+                    {
+                        dateMatch = Regex.Match(
+                            headerText,
+                            @"^\d{4}/\d{2}/\d{2}تغییراتطیدوره(?<date>\d{4}/\d{2}/\d{2})",
+                            RegexOptions.CultureInvariant,
+                            TimeSpan.FromSeconds(2));
+                    }
+
+                    if (dateMatch.Success && (!isPortfolioPeriodSheet || !sheetPeriodValidated))
                     {
                         string detectedDate =
                             dateMatch.Groups["date"].Value;
@@ -354,6 +443,7 @@ public sealed partial class FundPortfolioReader(
                             }
 
                             reportPeriodEndDate = detectedDate;
+                            sheetPeriodValidated = true;
                         }
                         else if (sheetName == "تعدیلقیمت" &&
                             detectedDate !=
@@ -478,6 +568,14 @@ public sealed partial class FundPortfolioReader(
                                 continue;
                             }
 
+                            // Preserve the capital increase label when the second
+                            // header row contains only the quantity label.
+                            if (previousHeaders[i] == "افزایشسرمایه" &&
+                                headers[i] == "تعداد")
+                            {
+                                continue;
+                            }
+
                             if (headers[i].Length > 0)
                             {
                                 merged[i] = headers[i];
@@ -522,12 +620,33 @@ public sealed partial class FundPortfolioReader(
                     continue;
                 }
                 // Ignore page carry-forward rows.
-                if ((normalizedName.StartsWith("دربازهفوق", StringComparison.Ordinal) &&
-                    normalizedName.Contains("نداشتهاست", StringComparison.Ordinal)) ||
-                    normalizedName is "نقلازصفحهقبل" or
-                                      "نقلبهصفحهبعد" or
-                                      "جمعنقلازصفحهقبل" or
+                if (normalizedName is "نقلبهصفحهبعد" or
                                       "جمعنقلبهصفحهبعد")
+                {
+                    awaitingPageContinuation = true;
+                    continue;
+                }
+
+                if (normalizedName is "نقلازصفحهقبل" or
+                                      "جمعنقلازصفحهقبل")
+                {
+                    awaitingPageContinuation = false;
+                    continue;
+                }
+
+                if (awaitingPageContinuation)
+                {
+                    if (normalizedName is "جمع" or "جمعکل")
+                    {
+                        throw new InvalidDataException(
+                            $"Missing page continuation. Sheet={reader.Name}");
+                    }
+
+                    continue;
+                }
+
+                if (normalizedName.StartsWith("دربازهفوق", StringComparison.Ordinal) &&
+                    normalizedName.Contains("نداشتهاست", StringComparison.Ordinal))
                 {
                     continue;
                 }
@@ -575,6 +694,18 @@ public sealed partial class FundPortfolioReader(
                     isEquitySection = false;
 
                     continue;
+                }
+
+                if (Convert.ToString(
+                        reader.GetValue(columns[8]),
+                        CultureInfo.InvariantCulture)?.Trim() == "تعداد")
+                {
+                    Console.WriteLine(
+                        $"Fund: Unexpected header. " +
+                        $"Sheet={reader.Name}, " +
+                        $"Row={reader.Depth + 1}, " +
+                        $"Column={columns[8] + 1}, " +
+                        $"Name={name}");
                 }
 
                 decimal? endingQuantity =
@@ -728,8 +859,8 @@ public sealed partial class FundPortfolioReader(
             headers[10] == "قیمتبازارهرسهم" &&
             headers[11] == "بهایتمامشده" &&
             headers[12] == "خالصارزشفروش" &&
-            headers[13] == "درصدبهکلداراییها" &&
-            headers.Skip(14).All(string.IsNullOrEmpty))
+            (headers[13] is "درصدبهکلداراییها" or 
+                            "درصدبهخالصداراییها"))
         {
             return (
                 new[]
@@ -770,6 +901,7 @@ public sealed partial class FundPortfolioReader(
                     "تعدادواحد" => "تعداد",
                     "قیمتابطال/بازارهرواحد" => "قیمتبازارهرسهم",
                     "درصدبهکلخالصارزشداراییها" => "درصدبهکلداراییها",
+                    "درصدبهخالصداراییها" => "درصدبهکلداراییها",
                     "قیمتبازار" => "قیمتبازارهرسهم",
                     "درصدبهکلداراییهایصندوق" => "درصدبهکلداراییها",
                     "مبلغخرید" => "بهایتمامشده",
@@ -850,6 +982,7 @@ public sealed partial class FundPortfolioReader(
                 Text: text switch
                   {
                       "درصدبهکلدارایی" => "درصدبهکلداراییها",
+                      "درصدبهخالصداراییها" => "درصدبهکلداراییها",
                       "سپرده" => "سپردههایبانکی",
                       _ => text
                   }))
@@ -903,7 +1036,7 @@ public sealed partial class FundPortfolioReader(
         int[] columns)
     {
         var adjustments = new List<FundValuationAdjustmentRow>();
-
+        
         while (reader.Read())
         {
             string name = Convert.ToString(
@@ -951,6 +1084,7 @@ public sealed partial class FundPortfolioReader(
     {
         var deposits = new List<FundBankDepositRow>();
         var totals = new decimal[4];
+        bool hasAggregateDeposit = false;
 
         while (reader.Read())
         {
@@ -992,6 +1126,31 @@ public sealed partial class FundPortfolioReader(
                 .Select(i => ReadNumber(reader.GetValue(columns[i])))
                 .ToArray();
 
+            hasAggregateDeposit = Normalize(name) == "سپردههایبانکی";
+
+            // The aggregate layout can place the decrease value inside
+            // the span between its header and the ending amount header.
+            if (hasAggregateDeposit &&
+                (reader.GetValue(columns[3]) is null or DBNull))
+            {
+                int[] candidates = Enumerable.Range(
+                        columns[3] + 1,
+                        columns[4] - columns[3] - 1)
+                    .Where(i => reader.GetValue(i) is not (null or DBNull))
+                    .ToArray();
+
+                if (candidates.Length == 1)
+                {
+                    amounts[2] = ReadNumber(reader.GetValue(candidates[0]));
+                }
+                else
+                {
+                    // Do not accept an ambiguous decrease value through
+                    // the single-row fallback below.
+                    hasAggregateDeposit = false;
+                }
+            }
+
             for (int i = 0; i < totals.Length; i++)
             {
                 totals[i] += amounts[i] ?? 0m;
@@ -1009,6 +1168,23 @@ public sealed partial class FundPortfolioReader(
                 reader.GetNumberFormatString(
                     columns[5],
                     CultureInfo.InvariantCulture)));
+        }
+
+        // Some aggregate tables have no separate four-column total row.
+        decimal difference = totals[0] + totals[1] - totals[2] - totals[3];
+
+        Console.WriteLine(
+            $"BANK RESULT: Aggregate={hasAggregateDeposit}, " +
+            $"Count={deposits.Count}, Opening={totals[0]}, " +
+            $"Increase={totals[1]}, Decrease={totals[2]}, " +
+            $"Ending={totals[3]}, Difference={difference}");
+
+        if (hasAggregateDeposit &&
+            deposits.Count == 1 &&
+            totals[3] > 0m &&
+            Math.Abs(difference) <= 1m)
+        {
+            return deposits;
         }
 
         throw new InvalidDataException(

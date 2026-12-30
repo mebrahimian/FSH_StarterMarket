@@ -1,4 +1,4 @@
-﻿using FSH.Modules.MarketIntelligence.Domain;
+using FSH.Modules.MarketIntelligence.Domain;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -35,6 +35,36 @@ public sealed class TsetmcInstrumentConfiguration
         builder.Property(x => x.YVal)
             .HasMaxLength(16)
             .IsRequired();
+
+        builder.Property(x => x.FlowTitle)
+            .HasMaxLength(128);
+
+        builder.Property(x => x.MarketGroupCode)
+            .HasMaxLength(16);
+
+        builder.Property(x => x.MarketGroupTitle)
+            .HasMaxLength(256);
+
+        builder.Property(x => x.InstrumentDescription)
+            .HasMaxLength(512);
+
+        builder.Property(x => x.SectorCode)
+            .HasMaxLength(16);
+
+        builder.Property(x => x.SectorName)
+            .HasMaxLength(256);
+
+        builder.Property(x => x.NavRedemption)
+            .HasPrecision(20, 6);
+
+        builder.Property(x => x.NavSubscription)
+            .HasPrecision(20, 6);
+
+        builder.Property(x => x.NavDate)
+            .HasColumnType("date");
+
+        builder.Property(x => x.NavTime)
+            .HasColumnType("time(0)");
 
         builder.HasIndex(x => x.InsCode)
             .IsUnique();

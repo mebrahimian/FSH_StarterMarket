@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import {
     useEffect,
+    useRef,
     useState,
 } from "react";
 import {
@@ -21,6 +22,7 @@ import {
     getFiscalYearSales,
     searchDisclosures,
     getPortfolioByDisclosureId,
+    PortfolioSourceType,
     type PortfolioReport,
     type DisclosureDto,
     type DisclosureParseStatus,
@@ -70,58 +72,140 @@ export function DisclosuresPage() {
     const [sortBy, setSortBy] = useState<DisclosureSortBy>("publishDateTime");
     const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
     const [fiscalYearSales, setFiscalYearSales] = useState<FiscalYearSales | null>(null);
-    const [isSalesDialogOpen, setIsSalesDialogOpen] = useState(false);
-        
-    const handleSalesClick = async (
-    symbol: string,
+    const [isSalesDialogOpen, setIsSalesDialogOpen] = useState(false);        
+    const handleSalesClick = async (symbol: string,) =>     
+    {
+       const result = await getFiscalYearSales(symbol,);
+       setFiscalYearSales(result);
+       setIsSalesDialogOpen(true);};
+   const loadPortfolio = async (
+    disclosureId: string,
+    latest: boolean,
+    companyId: number | undefined,
+    fallbackCompanyName: string,
+    fallbackCompanySymbol: string | null = null,
 ) => {
-    const result = await getFiscalYearSales(
-        symbol,
-    );
+    if (portfolioRequestRef.current !== null) {
+        return;
+    }
 
-    setFiscalYearSales(result);
-    setIsSalesDialogOpen(true);
-};
-    const handlePortfolioClick = async (
-        disclosureId: string,
-        companyName: string,
-    ) => {
-        const result =
-            await getPortfolioByDisclosureId(
-                disclosureId, true,
-            );
+    const requestId = Symbol();
+
+    portfolioRequestRef.current = requestId;
+    setIsPortfolioSwitching(true);
+
+    try {
+        const result = await getPortfolioByDisclosureId(
+            disclosureId,
+            latest,
+            companyId,
+        );
+
+        if (portfolioRequestRef.current !== requestId) {
+            return;
+        }
 
         if (!result) {
             alert("برای این اعلامیه پرتفوی پیدا نشد.");
             return;
         }
 
-        setPortfolioParentCompanyName(companyName);
-        setPortfolioReport(result);
-        setIsPortfolioDialogOpen(true);
-    };
-    const handlePortfolioNavigation = async (
-        disclosureId: string | null,
-    ) => {
-        if (!disclosureId) {
-            return;
-        }
-
-        const result =
-            await getPortfolioByDisclosureId(
-                disclosureId,
+        const selectedPortfolio =
+            (result.relatedPortfolios ?? []).find(
+                (item) =>
+                    item.companyId === result.parentCompanyId,
             );
 
-        if (result) {
-            setPortfolioReport(result);
+        setPortfolioParentCompanyName(
+            selectedPortfolio?.companyName ?? fallbackCompanyName,
+        );
+
+        setPortfolioParentCompanySymbol(
+            selectedPortfolio?.symbol ?? fallbackCompanySymbol,
+        );
+
+        setPortfolioReport(result);
+        setIsPortfolioDialogOpen(true);
+    } catch {
+        if (portfolioRequestRef.current === requestId) {
+            alert("دریافت اطلاعات پرتفوی امکان‌پذیر نیست.");
         }
-    };
-    useEffect(() => {
-        const timer = setTimeout(() => {
+    } finally {
+        if (portfolioRequestRef.current === requestId) {
+            portfolioRequestRef.current = null;
+            setIsPortfolioSwitching(false);
+        }
+    }
+};
+
+const handlePortfolioClick = async (
+    disclosureId: string,
+    companyName: string,
+) => {
+    await loadPortfolio(
+        disclosureId,
+        true,
+        undefined,
+        companyName,
+    );
+};
+
+const handlePortfolioNavigation = async (
+    disclosureId: string | null,
+) => {
+    if (!disclosureId || !portfolioReport) {
+        return;
+    }
+
+    const companyId =
+        portfolioReport.sourceType === PortfolioSourceType.FundPortfolio
+            ? portfolioReport.parentCompanyId
+            : undefined;
+
+    await loadPortfolio(
+        disclosureId,
+        false,
+        companyId,
+        portfolioParentCompanyName,
+        portfolioParentCompanySymbol,
+    );
+};
+
+const handlePortfolioSelection = async (
+    companyId: number,
+) => {
+    if (
+        !portfolioReport ||
+        companyId === portfolioReport.parentCompanyId
+    ) {
+        return;
+    }
+
+    const selectedPortfolio =
+        (portfolioReport.relatedPortfolios ?? []).find(
+            (item) => item.companyId === companyId,
+        );
+
+    if (!selectedPortfolio) {
+        return;
+    }
+
+    await loadPortfolio(
+        portfolioReport.disclosureId,
+        false,
+        companyId,
+        selectedPortfolio.companyName,
+        selectedPortfolio.symbol,
+    );
+};
+
+    useEffect(() =>     
+    {
+        const timer = setTimeout(() =>        
+        {
             setDebouncedSearch(search.trim());
             setPage(1);
         }, 250);
-
         return () => clearTimeout(timer);
     }, [search]);
 
@@ -229,7 +313,13 @@ export function DisclosuresPage() {
 
     const [portfolioParentCompanyName, setPortfolioParentCompanyName] =
         useState("");
+    const [portfolioParentCompanySymbol, setPortfolioParentCompanySymbol] =
+    useState<string | null>(null);
 
+    const [isPortfolioSwitching, setIsPortfolioSwitching] =
+    useState(false);
+
+    const portfolioRequestRef = useRef<symbol | null>(null);
     return (
         <div className="space-y-4 sm:space-y-6">
             <EntityPageHeader
@@ -330,10 +420,17 @@ export function DisclosuresPage() {
             <PortfolioReportDialog
                 open={isPortfolioDialogOpen}
                 parentCompanyName={portfolioParentCompanyName}
+                parentCompanySymbol={portfolioParentCompanySymbol}
                 report={portfolioReport}
-                onClose={() =>
-                    setIsPortfolioDialogOpen(false)
+                isPortfolioSwitching={isPortfolioSwitching}
+                onSelectPortfolio={(companyId) =>
+                    void handlePortfolioSelection(companyId)
                 }
+                onClose={() => {
+                    portfolioRequestRef.current = null;
+                    setIsPortfolioSwitching(false);
+                    setIsPortfolioDialogOpen(false);
+                }}
                 onPrevious={() =>
                     void handlePortfolioNavigation(
                         portfolioReport?.previousDisclosureId ?? null,
@@ -345,9 +442,7 @@ export function DisclosuresPage() {
                     )
                 }
                 onNavigate={(disclosureId) =>
-                    void handlePortfolioNavigation(
-                        disclosureId,
-                    )
+                    void handlePortfolioNavigation(disclosureId)
                 }
             />
             {query.isError && (

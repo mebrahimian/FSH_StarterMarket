@@ -45,7 +45,7 @@ export function AppShell() {
               <main
                 id="main"
                 tabIndex={-1}
-                className="flex-1 overflow-auto p-4 focus:outline-none md:p-6"
+                className="flex-1 overflow-auto px-2 py-4 focus:outline-none md:px-1 md:py-6"
               >
                 <Outlet />
               </main>

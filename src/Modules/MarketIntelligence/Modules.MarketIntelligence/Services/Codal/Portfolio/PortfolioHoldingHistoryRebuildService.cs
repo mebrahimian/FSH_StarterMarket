@@ -196,13 +196,22 @@ public sealed class PortfolioHoldingHistoryRebuildService(
                      position.EndingQuantity != 0m)))
             .ToList();
 
-        if (latestPortfolio.Any(x =>
-                !x.ChildCompanyId.HasValue ||
-                !x.EndingQuantity.HasValue))
+        var unresolvedPosition = latestPortfolio.FirstOrDefault(x =>
+            !x.ChildCompanyId.HasValue ||
+            !x.EndingQuantity.HasValue);
+
+        if (unresolvedPosition is not null)
         {
             throw new InvalidOperationException(
                 $"Latest portfolio has unresolved positions. " +
-                $"CompanyId={parentCompanyId}");
+                $"CompanyId={parentCompanyId}, " +
+                $"TracingNo={unresolvedPosition.TracingNo}, " +
+                $"PeriodEndDate={unresolvedPosition.PeriodEndDate}, " +
+                $"SourceType={unresolvedPosition.SourceType}, " +
+                $"AssetType={unresolvedPosition.AssetType}, " +
+                $"RawCompanyName={unresolvedPosition.RawCompanyName}, " +
+                $"ChildCompanyId={unresolvedPosition.ChildCompanyId}, " +
+                $"EndingQuantity={unresolvedPosition.EndingQuantity}");
         }
 
         int[] childCompanyIds = latestPortfolio

@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using FSH.Modules.MarketIntelligence.Domain;
 
@@ -31,6 +31,15 @@ public sealed class InstrumentValuationHistoryConfiguration :
 
         builder.Property(x => x.PSR)
             .HasPrecision(18, 2);
+
+        builder.Property(x => x.NavRedemption)
+            .HasPrecision(20, 6);
+
+        builder.Property(x => x.NavSubscription)
+            .HasPrecision(20, 6);
+
+        builder.Property(x => x.NavTime)
+            .HasColumnType("time(0)");
 
         builder.HasIndex(
                 x => new

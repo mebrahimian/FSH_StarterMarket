@@ -1,4 +1,4 @@
-﻿namespace FSH.Modules.MarketIntelligence.Services.Tsetmc;
+namespace FSH.Modules.MarketIntelligence.Services.Tsetmc;
 
 public sealed class TsetmcOptions
 {
@@ -14,6 +14,9 @@ public sealed class TsetmcOptions
     public string ShareChangePath { get; set; } = default!;
     public string MarketWatchPath { get; set; } = default!;
     public string MarketOverviewPath { get; set; } = string.Empty;
+    public string EtfNavPath { get; set; } =
+        "/api/Fund/GetETFByInsCode";
+
     public string InstrumentInfoPath { get; set; } = default!;
     public string ClientTypeHistoryPath { get; set; } = default!;
     public string ClientTypeAllPath { get; set; } = string.Empty;

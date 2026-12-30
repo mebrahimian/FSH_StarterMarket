@@ -251,6 +251,8 @@ public sealed partial class FundPortfolioReader
         }
         int description = -1, note = -1, amount = -1, incomeWeight = -1, assetWeight = -1;
         bool headerMatched = false;
+        int periodControlColumn = -1;
+        int yearControlColumn = -1;
         try
         {
             while (currentRowAlreadyRead || reader.Read())
@@ -261,6 +263,15 @@ public sealed partial class FundPortfolioReader
                     var cells = Enumerable.Range(0, reader.FieldCount)
                         .Select(i => NormalizeIncomeText(IncomeCellText(reader, i) ?? string.Empty)).ToArray();
                     string text = string.Concat(cells);
+                    int periodColumn = Array.IndexOf(cells, "دوره");
+                    int yearColumn = Array.IndexOf(cells, "سال");
+
+                    if (periodColumn >= 0 &&
+                        yearColumn > periodColumn)
+                    {
+                        periodControlColumn = periodColumn;
+                        yearControlColumn = yearColumn;
+                    }
                     int? detectedBasis = DetectIncomeBasis(text);
 
                     if (detectedBasis.HasValue && (incomeBasis is null || detectedBasis == 2))
@@ -417,7 +428,75 @@ public sealed partial class FundPortfolioReader
                             "InvalidRow",
                             "No income rows found.");
                     }
+                    // Resolve income basis using auxiliary control totals.
+                    if (periodControlColumn >
+                            Math.Max(amount, Math.Max(incomeWeight, assetWeight)) &&
+                        yearControlColumn > periodControlColumn)
+                    {
+                        int? confirmedBasis = null;
+                        int? candidateBasis = null;
 
+                        while (reader.Read())
+                        {
+                            if (reader.GetValue(periodControlColumn) is not double ||
+                                reader.GetValue(yearControlColumn) is not double)
+                            {
+                                candidateBasis = null;
+                                continue;
+                            }
+
+                            decimal? periodValue = ReadIncomeNumber(
+                                reader, periodControlColumn, false);
+
+                            decimal? yearValue = ReadIncomeNumber(
+                                reader, yearControlColumn, false);
+
+                            if (candidateBasis.HasValue &&
+                                periodValue == 0m &&
+                                yearValue == 0m)
+                            {
+                                confirmedBasis = candidateBasis;
+                                break;
+                            }
+
+                            bool matchesPeriod = total.HasValue &&
+                                periodValue == total;
+
+                            bool matchesYear = total.HasValue &&
+                                yearValue == total;
+
+                            if (matchesPeriod == matchesYear)
+                            {
+                                candidateBasis = null;
+                            }
+                            else if (matchesYear)
+                            {
+                                candidateBasis = 2;
+                            }
+                            else
+                            {
+                                candidateBasis = 1;
+                            }
+                        }
+
+                        if (!confirmedBasis.HasValue)
+                        {
+                            return IncomeFailure(
+                                "UnknownIncomeBasis",
+                                "Income control totals could not confirm the basis.");
+                        }
+
+                        rows = rows
+                            .Select(x => x with
+                            {
+                                IncomeBasis = confirmedBasis.Value
+                            })
+                            .ToList();
+
+                        Console.WriteLine(
+                            $"Fund: Income basis confirmed by control totals. " +
+                            $"Basis={confirmedBasis.Value}");
+                    }
                     if (total.HasValue && total.Value != sum)
                     {
                         return new FundIncomeReadResult(
@@ -739,6 +818,14 @@ public sealed partial class FundPortfolioReader
         if (value is bool or DateTime or TimeSpan)
         {
             throw new FormatException($"Unexpected income numeric value: {text}");
+        }
+        if (percent &&
+            string.Equals(
+                text.Trim().TrimEnd('%', '٪').Trim(),
+                "NaN",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
         }
         if (percent && (text.EndsWith('%') || text.EndsWith('٪')))
         {

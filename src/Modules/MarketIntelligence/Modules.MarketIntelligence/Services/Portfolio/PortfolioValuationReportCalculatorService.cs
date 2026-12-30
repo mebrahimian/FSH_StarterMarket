@@ -1,4 +1,4 @@
-﻿using FSH.Modules.MarketIntelligence.Data;
+using FSH.Modules.MarketIntelligence.Data;
 using FSH.Modules.MarketIntelligence.Domain.Enums;
 using FSH.Modules.MarketIntelligence.Services.MarketData;
 using Microsoft.EntityFrameworkCore;
@@ -48,10 +48,29 @@ public sealed class PortfolioValuationReportCalculatorService(
 
         // Registered capital.
         decimal? registeredCapital;
+        long? currentShareOrUnitCount = null;
 
-        if (useCurrentCapital &&
-            valuationAsOfDate == DateOnly.FromDateTime(DateTime.Today))
+        bool useCurrentShareOrUnitCount =
+            useCurrentCapital &&
+            valuationAsOfDate == DateOnly.FromDateTime(DateTime.Today);
+
+        if (useCurrentShareOrUnitCount)
         {
+            bool useIssuedUnitsForValuation = positions.Any(p =>
+                p.SourceType == PortfolioSourceType.FundPortfolio);
+
+            currentShareOrUnitCount = await dbContext.Database
+                .SqlQuery<long?>($"""
+                    SELECT CASE
+                        WHEN {useIssuedUnitsForValuation} = 1
+                            THEN EtfIssuedUnits
+                        ELSE TotalShares
+                    END AS [Value]
+                    FROM marketintelligence.CompanyProfileView
+                    WHERE CompanyId = {companyId}
+                    """)
+                .FirstOrDefaultAsync(cancellationToken);
+
             // Current capital for both companies and funds.
             registeredCapital = await dbContext.Database
                 .SqlQuery<decimal?>($"""
@@ -123,6 +142,8 @@ public sealed class PortfolioValuationReportCalculatorService(
             companyId,
             positions,
             registeredCapital,
-            prices);
+            prices,
+            useCurrentShareOrUnitCount,
+            currentShareOrUnitCount);
     }
 }

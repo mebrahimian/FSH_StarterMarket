@@ -40,7 +40,7 @@ export function AppShell() {
             <main
               id="main-content"
               tabIndex={-1}
-              className="flex-1 overflow-auto p-4 focus:outline-none md:p-6"
+              className="flex-1 overflow-auto px-2 py-4 focus:outline-none md:px-2 md:py-6"
             >
               {/* Suspense boundary catches lazy-loaded route chunks.
                   Fallback is kept minimal — most chunks resolve quickly. */}

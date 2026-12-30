@@ -1,4 +1,4 @@
-﻿namespace FSH.Modules.MarketIntelligence.Services.Codal.Interfaces;
+namespace FSH.Modules.MarketIntelligence.Services.Codal.Interfaces;
 
 public interface ICodalCollectorService
 {
@@ -10,10 +10,6 @@ public interface ICodalCollectorService
     Task CollectBackfillChunkAsync(int startPage, int endPage, CancellationToken cancellationToken = default);
     Task CollectCapitalIncreaseBackfillChunkAsync(int startPage, int endPage, CancellationToken cancellationToken = default);
     Task CollectDisclosuresOnlyAsync(string fromDate, string toDate,
-        CancellationToken cancellationToken = default);
-    Task BackfillMonthlyCapitalAsync(
-        DateTime fromDate,
-        DateTime toDate,
         CancellationToken cancellationToken = default);
     Task ReprocessDisclosuresAsync(
     long[] tracingNos,

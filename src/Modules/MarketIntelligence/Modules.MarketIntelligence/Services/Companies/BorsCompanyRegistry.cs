@@ -38,6 +38,23 @@ public sealed class BorsCompanyRegistry(
 
         if (matches.Count == 0)
         {
+            var aliasCompanyIds = await dbContext.PortfolioCompanyAliases
+                .AsNoTracking()
+                .Where(x =>
+                    x.IsActive &&
+                    x.IsListed &&
+                    x.FSortSymbol == normalizedSymbol)
+                .Select(x => x.CompanyId)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
+            matches = companies
+                .Where(x => aliasCompanyIds.Contains(x.CompanyId))
+                .ToList();
+        }
+
+        if (matches.Count == 0)
+        {
             return null;
         }
 

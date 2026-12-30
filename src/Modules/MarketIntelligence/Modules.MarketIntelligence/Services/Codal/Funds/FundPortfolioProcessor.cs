@@ -8,6 +8,7 @@ using FSH.Modules.MarketIntelligence.Services.PortfolioOwnership;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using static FSH.Framework.BuildingBlocks.Shared.Globalization.PersianTextNormalizer;
 
 
@@ -50,6 +51,199 @@ public sealed class FundPortfolioProcessor(
                title.Contains(
                    "صورتوضعیتپورتفوی",
                    StringComparison.Ordinal);
+    }
+    private static string? GetFundGroupKey(
+    string? fSortName,
+    string? yVal)
+    {
+        if (string.IsNullOrWhiteSpace(fSortName))
+        {
+            return null;
+        }
+
+        var match = Regex.Match(
+            fSortName,
+            @"^(?<group>.+?)[0-9۰-۹٠-٩]+-ب(?:خشی)?$",
+            RegexOptions.CultureInvariant,
+            TimeSpan.FromSeconds(2));
+
+        if (match.Success)
+        {
+            return match.Groups["group"].Value;
+        }
+
+        // Commodity multi-NAV funds.
+        if (yVal == "380")
+        {
+            string groupKey = Regex.Replace(
+                fSortName,
+                @"[0-9۰-۹٠-٩]+$",
+                string.Empty,
+                RegexOptions.CultureInvariant,
+                TimeSpan.FromSeconds(2));
+
+            return string.IsNullOrWhiteSpace(groupKey)
+                ? null
+                : groupKey;
+        }
+
+        return null;
+    }
+    private sealed record FundGroupMember(
+    int CompanyId,
+    string Symbol,
+    string FSortSymbol);
+
+    private async Task<List<FundGroupMember>> GetFundGroupMembersAsync(
+            int issuerCompanyId,
+            CancellationToken cancellationToken)
+    {
+        string? issuerName = await dbContext.CompanyMaster
+            .AsNoTracking()
+            .Where(x => x.CompanyId == issuerCompanyId)
+            .Select(x => x.FSortName)
+            .SingleOrDefaultAsync(cancellationToken);
+        string? issuerYVal = await dbContext.Database
+            .SqlQuery<string>($"""
+                SELECT YVal AS [Value]               
+                FROM marketintelligence.CompanyProfileView
+                WHERE CompanyId = {issuerCompanyId}
+                """)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        string? groupKey = GetFundGroupKey(
+            issuerName,
+            issuerYVal);
+
+        var members = new List<FundGroupMember>();
+
+        if (groupKey is null)
+        {
+            return members;
+        }
+
+        var candidates = await dbContext.CompanyMaster
+            .AsNoTracking()
+            .Where(x =>
+                x.IsListed &&
+                EF.Functions.Like(
+                    x.FSortName, groupKey + "%"))
+            .Select(x => new
+            {
+                x.CompanyId,
+                x.Symbol,
+                x.FSortSymbol,
+                x.FSortName
+            })
+            .ToListAsync(cancellationToken);
+
+        foreach (var candidate in candidates)
+        {
+            if (!string.Equals(
+                    GetFundGroupKey(candidate.FSortName, issuerYVal),
+                    groupKey,
+                    StringComparison.Ordinal) ||
+                string.IsNullOrWhiteSpace(candidate.Symbol) ||
+                string.IsNullOrWhiteSpace(candidate.FSortSymbol))
+            {
+                continue;
+            }
+
+            string? yVal = await dbContext.Database
+                .SqlQuery<string>($"""
+                SELECT YVal AS [Value]
+                FROM marketintelligence.CompanyProfileView
+                WHERE CompanyId = {candidate.CompanyId}
+                """)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (!instrumentTypes.IsFund(yVal) ||
+                (issuerYVal == "380" && yVal != issuerYVal))
+            {
+                continue;
+            }
+
+            members.Add(new FundGroupMember(
+                candidate.CompanyId,
+                candidate.Symbol,
+                candidate.FSortSymbol));
+        }
+
+        return members;
+    }
+    private static FundGroupMember? ResolveAttachmentOwner(
+        string? description,
+        string? fileName,
+        IReadOnlyList<FundGroupMember> members)
+    {
+        // Priority 1: Attachment description.
+        if (!string.IsNullOrWhiteSpace(description))
+        {
+            string text = Regex.Replace(
+                description.Trim(),
+                @"\s+[0-9۰-۹٠-٩]{4}/[0-9۰-۹٠-٩]{1,2}/[0-9۰-۹٠-٩]{1,2}\s+[0-9۰-۹٠-٩]{1,2}:[0-9۰-۹٠-٩]{1,2}\s*$",
+                string.Empty,
+                RegexOptions.CultureInvariant,
+                TimeSpan.FromSeconds(2));
+
+            var descriptionMatches = Regex.Matches(
+                text,
+                @"\(\s*(?:نماد\s+)?(?<symbol>[^()]+)\s*\)|(?:نماد\s+|-\s*)(?<symbol>[^()]+)\s*$",
+                RegexOptions.CultureInvariant,
+                TimeSpan.FromSeconds(2));
+
+            var symbols = descriptionMatches
+                .Cast<Match>()
+                .Select(match => NormalizeForMatch(
+                    match.Groups["symbol"].Value))
+                .ToHashSet(StringComparer.Ordinal);
+
+            var owners = members
+                .Where(x => symbols.Contains(x.FSortSymbol))
+                .ToArray();
+
+            if (owners.Length == 1)
+            {
+                return owners[0];
+            }
+
+            if (owners.Length > 1)
+            {
+                return null;
+            }
+        }
+
+        // Priority 2: Excel filename.
+        if (!string.IsNullOrWhiteSpace(fileName))
+        {
+            string name = Path
+                .GetFileNameWithoutExtension(fileName)
+                .Replace('ي', 'ی')
+                .Replace('ك', 'ک')
+                .Trim();
+
+            var matches = members.Where(member =>
+            {
+                string symbolPattern = string.Join(
+                    @"[\s\u200C\u200F]*",
+                    member.FSortSymbol.Select(c =>
+                        Regex.Escape(c.ToString())));
+
+                return Regex.IsMatch(
+                    name,
+                    @"(?<![\p{L}\p{M}\p{N}])" +
+                    symbolPattern + "$",
+                    RegexOptions.CultureInvariant,
+                    TimeSpan.FromSeconds(2));
+            }).ToArray();
+
+            if (matches.Length == 1)
+            {
+                return matches[0];
+            }
+        }
+
+        return null;
     }
     private static string NormalizeRevisionTitle(string title)
     {
@@ -128,13 +322,18 @@ public sealed class FundPortfolioProcessor(
 
         string normalizedSymbol = NormalizeForMatch(disclosure.Symbol);
 
-        int? parentCompanyId =
-            await dbContext.CompanyMaster
-                .Where(x =>
-                    x.IsListed &&
-                    x.FSortSymbol == normalizedSymbol)
-                .Select(x => (int?)x.CompanyId)
-                .FirstOrDefaultAsync(cancellationToken);
+        int? parentCompanyId = disclosure.CompanyId;
+
+        if (parentCompanyId is null)
+        {
+            parentCompanyId =
+                await dbContext.CompanyMaster
+                    .Where(x =>
+                        x.IsListed &&
+                        x.FSortSymbol == normalizedSymbol)
+                    .Select(x => (int?)x.CompanyId)
+                    .FirstOrDefaultAsync(cancellationToken);
+        }
 
         if (parentCompanyId is null)
         {
@@ -155,10 +354,105 @@ public sealed class FundPortfolioProcessor(
         {
             return;
         }
-
-        var report = await reader.ReadAsync(
+        var attachments = await reader.ReadAttachmentsAsync(
     disclosure.Url,
     cancellationToken);
+
+        if (attachments.Count == 0)
+        {
+            throw new InvalidDataException(
+                "No Excel portfolio attachment found.");
+        }
+
+        if (attachments.Count > 1)
+        {
+            var groupMembers = await GetFundGroupMembersAsync(
+                parentCompanyId.Value,
+                cancellationToken);
+
+            var resolvedOwners = new HashSet<int>();
+            var resolvedReports =
+                new List<(FundGroupMember Owner, FundPortfolioReport Report)>();
+
+            foreach (var attachment in attachments)
+            {
+                var attachmentReport =
+                    await reader.ReadAttachmentAsync(
+                        attachment,
+                        cancellationToken);
+
+                var owner = ResolveAttachmentOwner(
+                    attachmentReport.Description,
+                    attachmentReport.FileName,
+                    groupMembers);
+
+                if (owner is null)
+                {
+                    throw new InvalidDataException(
+                        $"Fund owner could not be resolved. " +
+                        $"FileName={attachmentReport.FileName}");
+                }
+
+                if (!resolvedOwners.Add(owner.CompanyId))
+                {
+                    throw new InvalidDataException(
+                        $"Duplicate fund owner. " +
+                        $"CompanyId={owner.CompanyId}");
+                }
+                resolvedReports.Add((
+                    owner,
+                    attachmentReport.Report));
+
+                Console.WriteLine(
+                    $"Fund: Owner resolved. " +
+                    $"CompanyId={owner.CompanyId}, " +
+                    $"Symbol={owner.Symbol}, " +
+                    $"Positions={attachmentReport.Report.Positions.Count}");
+            }
+
+            foreach (var item in resolvedReports
+                .OrderBy(x => x.Owner.CompanyId))
+            {
+                await ProcessReportAsync(
+                    disclosure,
+                    parentCompanyId.Value,
+                    item.Owner.CompanyId,
+                    item.Report,
+                    isMultiAttachment: true,
+                    cancellationToken: cancellationToken);
+            }
+
+            return;
+        }
+
+        var singleAttachmentReport =
+            await reader.ReadAttachmentAsync(
+                attachments[0],
+                cancellationToken);
+
+        var report = singleAttachmentReport.Report;
+
+        await ProcessReportAsync(
+            disclosure,
+            parentCompanyId.Value,
+            parentCompanyId,
+            report,
+            isMultiAttachment: false,
+            cancellationToken);
+    }
+
+    private async Task ProcessReportAsync(
+        Disclosure disclosure,
+        int issuerCompanyId,
+        int? parentCompanyId,
+        FundPortfolioReport report,
+        bool isMultiAttachment,
+        CancellationToken cancellationToken)
+    {
+        if (!parentCompanyId.HasValue)
+        {
+            throw new ArgumentNullException(nameof(parentCompanyId));
+        }
 
         long? previousTracingNo = null;
 
@@ -168,7 +462,7 @@ public sealed class FundPortfolioProcessor(
             previousTracingNo =
                 await FindPreviousFundVersionAsync(
                     disclosure,
-                    parentCompanyId.Value,
+                    issuerCompanyId,
                     cancellationToken);
 
             Console.WriteLine(
@@ -213,7 +507,28 @@ public sealed class FundPortfolioProcessor(
             .Select(x => new { x.IncomeBasis, x.RowSequence })
             .Distinct()
             .Count() == income.Rows.Count;
+        var ownerIdentity = await dbContext.CompanyMaster
+            .AsNoTracking()
+            .Where(x =>
+                x.CompanyId == parentCompanyId.Value &&
+                x.IsListed)
+            .Select(x => new
+               {
+                  x.Symbol,
+                x.CompanyName
+               })
+            .SingleOrDefaultAsync(cancellationToken);
 
+        if (ownerIdentity is null ||
+            string.IsNullOrWhiteSpace(ownerIdentity.Symbol))
+        {
+            throw new InvalidOperationException(
+                $"Parent company symbol not found. " +
+                $"CompanyId={parentCompanyId.Value}");
+        }
+
+        string ownerSymbol = ownerIdentity.Symbol;
+        string ownerCompanyName = ownerIdentity.CompanyName;
         if (!canSaveIncome && logger.IsEnabled(LogLevel.Warning))
         {
             logger.LogWarning(
@@ -377,14 +692,18 @@ public sealed class FundPortfolioProcessor(
             period: "1",
             type: null,
             sheetCode: 0,
-            metaTableId: 0,
-            metaTableCode: 0,
+            metaTableId: isMultiAttachment ? parentCompanyId.Value : 0,
+            metaTableCode: isMultiAttachment ? issuerCompanyId : 0,
             titleFa: disclosure.Title,
             titleEn: null,
             sourceType: PortfolioSourceType.FundPortfolio,
             auditStatus: PortfolioAuditStatus.None,
-            reportSymbol: disclosure.Symbol,
-            reportCompanyName: disclosure.CompanyName,
+            reportSymbol: isMultiAttachment
+               ? ownerSymbol
+               : disclosure.Symbol,
+            reportCompanyName: isMultiAttachment
+               ? ownerCompanyName
+               : disclosure.CompanyName,
             registeredCapital: null,
             unauthorizedCapital: null);
         
@@ -448,7 +767,15 @@ public sealed class FundPortfolioProcessor(
             await dbContext.InvestmentPortfolioReportMetadata
                 .Where(x =>
                     x.TracingNo == disclosure.TracingNo &&
-                    x.SourceType == PortfolioSourceType.FundPortfolio)
+                    x.SourceType == PortfolioSourceType.FundPortfolio &&
+                    (
+                      (x.MetaTableId == parentCompanyId.Value &&
+                       x.MetaTableCode == issuerCompanyId) ||
+                       (parentCompanyId.Value == issuerCompanyId &&
+                        x.MetaTableId == 0 &&
+                        x.MetaTableCode == 0)
+                      )
+                    )
                 .ExecuteDeleteAsync(cancellationToken);
 
             dbContext.InvestmentPortfolioReportMetadata.Add(metadata);
@@ -672,7 +999,8 @@ public sealed class FundPortfolioProcessor(
             Detail = {detail},
             SheetNames = {sheetNames},
             LastAttemptAtUtc = SYSUTCDATETIME()
-        WHERE TracingNo = {disclosure.TracingNo};
+        WHERE TracingNo = {disclosure.TracingNo}
+           AND CompanyId = {parentCompanyId.Value};
 
         IF @@ROWCOUNT = 0
         BEGIN
@@ -705,7 +1033,8 @@ public sealed class FundPortfolioProcessor(
                 await dbContext.Database.ExecuteSqlInterpolatedAsync(
                     $"""
         DELETE FROM marketintelligence.FundIncomeExtractionIssues
-        WHERE TracingNo = {disclosure.TracingNo};
+        WHERE TracingNo = {disclosure.TracingNo}
+           AND CompanyId = {parentCompanyId.Value};
         """,
                     cancellationToken);
             }
